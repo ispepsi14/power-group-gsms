@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.2";
+  const APP_VERSION = "6.1.3";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3517,6 +3517,22 @@
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows
               ต้อง publish firestore.rules + storage.rules ใน Console ก่อนกด publish.cmd (B6 ข้อ 1)
               เทสต์: tests/multi-owner.guard.js
+     v6.1.3 — ชุดโปรกลาง (ใช้ได้กับรถทุกคัน) + ซ่อมใบงานที่เปิดอยู่ + ข้อยกเว้นแร็ค (2026-12-01) · งาน central-promo-sets
+              ต้นเหตุ: รถที่ไม่ผูกรุ่นไม่มีชุดโปรแบบมีโครงสร้าง ช่างกดชิปอะไหล่ "ชุดโปร…" เป็นบรรทัดธรรมดา ลูกไม่ล็อก 1 คู่ เสี่ยงคิดเงินซ้ำ
+              1. collection ใหม่ promoSets/{cps_…} ต่อสาขา (BRANCH_SCOPED) · ไม่อยู่ใน SYNC_COLLECTIONS / flushState / state
+                 promoSetsState + ตัวฟังของตัวเอง (ท้าย startSync · push listeners · ล้างตอนออกจากระบบ · ถูกปฏิเสธ = ว่าง) · sanitize ขาอ่าน
+                 savePromoSet / deletePromoSet เขียนตรงทีละเอกสาร แอดมินเท่านั้น ออนไลน์เท่านั้น · 9 คีย์ตามกฎ (updatedByUid)
+              2. การ์ด "ชุดโปรกลาง (ใช้ได้กับรถทุกคัน)" ในหน้ารายการอะไหล่กลาง (แอดมิน) · ฟอร์มในหน้า (view.cpsForm) · ลบต้องยืนยัน
+              3. ใบงาน: ชิปชุดโปรกลางในหัว "รายการโปรโมชั่น" ทั้งรถไม่ผูกรุ่นและผูกรุ่น (โปรรุ่นชื่อเดียวกันชนะ) ·
+                 ซ่อนชิปอะไหล่กลางชื่อเดียวกับชุด · มีบรรทัดชื่อชุดอยู่แล้ว = ถามผูกเป็นหัวชุด (ไม่สร้างหัวที่สอง · เพิ่มลูกที่ยังไม่มี) ·
+                 เอาชุดโปรกลางออกต้องยืนยัน · ชื่อชุดไม่ถูกเรียนราคา (promoNameSet / isPromoNamedRow)
+              4. ปุ่ม "ตรวจใบงานที่เปิดอยู่": ดูตัวอย่าง (escape ทุกค่า) → ผูกหัวชุดเดิม + ลูกราคา 0 เท่านั้น · ยอดก่อน = หลัง ·
+                 ไม่แตะใบส่งรถแล้ว/ถังขยะ · คิดใหม่จาก getJob ตอนยืนยัน · editLog "ผูกชุดโปร" ใบละแถว · saveState(true) ครั้งเดียว
+              5. แร็ค (isRackLine: ชื่อขึ้นต้น แร็ค/เเร็ค/ซ่อมแร็ค): ลูกโปรไม่ล็อก ตั้งต้น 1 เส้น ใช้จำนวน/หน่วยจริงทุกที่
+                 (ใบงาน ใบพิมพ์ LINE boardPayloadFull เบิกสต็อก) · ลูกโปรอื่นยังล็อก 1 คู่ (ทั้งโปรกลางและโปรรุ่นรถ)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / board payload keys
+              ต้อง publish firestore.rules ใน Console ก่อนกด publish.cmd
+              เทสต์: tests/central-promo-sets.guard.js
               -->
 
 
@@ -6119,6 +6135,26 @@
   .promo-status.upcoming{background:var(--surface-2); color:var(--text-2);}
   .promo-status.expired{background:var(--red-bg); color:var(--red);}
   .promo-dates{color:var(--text-2); font-size:12px; margin-top:2px;}
+  /* v6.1.3 central-promo-sets — การ์ด/ฟอร์มชุดโปรกลาง (คลาสห่อใหม่ ไม่แก้ .pp-row / .promo-card เดิมที่หน้ารุ่นรถใช้) */
+  .cps-actions{display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 12px;}
+  .cps-title{flex-wrap:wrap; gap:6px 8px;}
+  .cps-title .cps-name{flex:1 1 auto; min-width:0; overflow-wrap:anywhere;}
+  .cps-items{display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;}
+  .cps-card-btns, .cps-form-btns{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;}
+  .cps-form .cps-row{gap:16px;}
+  .cps-form .cps-row .field{flex:1 1 200px; min-width:0;}
+  .cps-form .checklist{max-height:320px;}
+  .promo-pick-chip{white-space:normal; max-width:100%; overflow-wrap:anywhere;}
+  @media (pointer:coarse){
+    .cps-form .pp-row{min-height:44px;}
+    .cps-actions .btn, .cps-card-btns .btn, .cps-form-btns .btn{min-height:44px;}
+    .promo-pick-chip{min-height:44px;}
+  }
+  @media (max-width:500px){
+    .cps-actions .btn, .cps-form-btns .btn{flex:1 1 100%;}
+    .cps-card-btns .btn{flex:1 1 0;}
+    .cps-form .checklist{max-height:50vh;}
+  }
 
   /* Preview / print page (single + bulk model print) */
   .preview-toolbar{display:flex; justify-content:flex-end; margin-bottom:14px; gap:8px;}
@@ -14094,7 +14130,7 @@ function emptyState(){
    (ถ้าเปลี่ยนได้ flushState จะส่งลบข้อมูลทั้งสาขา ดู backend §4) */
 const BRANCH_ROOT = 'donmueang';
 const BRANCH_SCOPED = ['jobs','vehicles','customers','models','masterParts','partBrandOptions','complaintTypes',
-  'editLog','jobPhotos','config','board','boardPrivate','chatThreads','feedback','presence','stockItems','stockMoves'];
+  'editLog','jobPhotos','config','board','boardPrivate','chatThreads','feedback','presence','stockItems','stockMoves','promoSets'];
 const BRANCH_GLOBAL = ['users','branches'];
 const BRANCH_ROOT_ONLY = ['lineGroups','boardPublic'];
 const MULTI_BRANCH_LIVE = true;    // เฟส 2: ทุกบัญชีเห็นป้ายสาขา (U-1 · §4.5 ข้อ 5)
@@ -15241,6 +15277,7 @@ function handleAuthChange(user){
     // v4.6.7 — รายชื่อกลุ่ม LINE (ของแอดมิน) และบรรทัดเตือนภาพปริ้น อยู่ในหน่วยความจำเท่านั้น ล้างเมื่อออกจากระบบ
     view.lineGroups = []; view.lineGroupsState = ''; view.lineGroupBusy = null; view.printCaptureFail = {};
     stockResetState();   // v4.7.0 — ยอด/ประวัติสต็อกอยู่ในหน่วยความจำเท่านั้น ล้างเมื่อออกจากระบบ
+    promoSetsResetState();   // v6.1.3 — ชุดโปรกลางอยู่ในหน่วยความจำเท่านั้น (ไม่อยู่ใน state)
     render();   // goes through the hub gate first, then falls through to renderLogin()
     return;
   }
@@ -15617,6 +15654,89 @@ function startSync(){
   /* v4.7.0 สต็อกอะไหล่ — ตัวฟังของตัวเอง ไม่นับใน pending (หน้าโหลดไม่รอ) · push เข้า listeners เอง */
   stockResetState();
   startStockSync();
+
+  /* v6.1.3 central-promo-sets — ชุดโปรกลาง: ตัวฟังของตัวเอง ไม่นับใน pending (หน้าโหลดไม่รอ) · push เข้า listeners เอง */
+  promoSetsResetState();
+  startPromoSetsSync();
+}
+
+/* ================= v6.1.3 central-promo-sets — ชุดโปรกลาง (ชั้นข้อมูล · docs/specs/central-promo-sets.md B1–B5 / S1 / S5) =================
+   promoSets/{cps_…} ต่อสาขา (BRANCH_SCOPED → ดอนเมือง = root · สาขา = branches/{b}/promoSets)
+   - ไม่อยู่ใน SYNC_COLLECTIONS / flushState / state (B2: importBackup แทน state ทั้งก้อน · ไฟล์สำรองต้องไม่ "คืน" ชุดโปรลงจอ)
+   - ตัวฟังของตัวเอง ไม่นับใน pending (หน้าโหลดไม่รอ) · push เข้า listeners · ล้างตอนเริ่ม sync / ออกจากระบบ
+   - อ่านถูกปฏิเสธ (กฎยังไม่ publish) = rows ว่าง + denied · ไม่ toast · ใบงานไม่กระทบ
+   - ขาอ่าน sanitize ทุกเอกสาร (S5): id ต้อง cps_ · itemIds เฉพาะสตริงที่ผ่าน BRANCH_DOC_ID_RE ≤ 30 · ฟิลด์ที่ไม่ใช่สตริง = ''
+   - เขียน = savePromoSet / deletePromoSet ตรงทีละเอกสาร (แอดมินเท่านั้น · ออนไลน์เท่านั้น) — ห้ามแตะ shadow / config/main */
+const PROMO_SET_ID_RE = /^cps_[A-Za-z0-9_-]{1,60}$/;
+const PROMO_SET_PRICE_RE = /^([0-9]{1,7}(\.[0-9]{1,2})?)?$/;
+const PROMO_SET_DATE_RE = /^([0-9]{4}-[0-9]{2}-[0-9]{2})?$/;
+const PROMO_SET_MAX_ITEMS = 30;
+const PROMO_SET_NAME_MAX = 80;
+function promoSetsEmptyState(){ return { rows: [], loaded: false, denied: false, error: null }; }
+let promoSetsState = promoSetsEmptyState();
+let promoSetsUnsub = null;
+function promoSetsResetState(){
+  if(typeof promoSetsUnsub === 'function'){ try{ promoSetsUnsub(); }catch(e){} }
+  promoSetsUnsub = null;
+  promoSetsState = promoSetsEmptyState();
+  __promoNameCache = null;
+}
+function sanitizePromoSet(id, d){
+  id = String(id == null ? '' : id);
+  if(!PROMO_SET_ID_RE.test(id)) return null;
+  d = (d && typeof d === 'object') ? d : {};
+  const str = (v, max) => (typeof v === 'string' ? v : '').slice(0, max);
+  const name = str(d.name, PROMO_SET_NAME_MAX).trim();
+  if(!name) return null;
+  const itemIds = [];
+  (Array.isArray(d.itemIds) ? d.itemIds : []).forEach(x => {
+    if(typeof x === 'string' && BRANCH_DOC_ID_RE.test(x) && itemIds.indexOf(x) < 0 && itemIds.length < PROMO_SET_MAX_ITEMS) itemIds.push(x);
+  });
+  const price = str(d.price, 20), ds = str(d.dateStart, 10), de = str(d.dateEnd, 10);
+  return {
+    id, name, itemIds,
+    price: PROMO_SET_PRICE_RE.test(price) ? price : '',
+    dateStart: PROMO_SET_DATE_RE.test(ds) ? ds : '',
+    dateEnd: PROMO_SET_DATE_RE.test(de) ? de : '',
+    updatedAt: str(d.updatedAt, 40), updatedBy: str(d.updatedBy, 80)
+  };
+}
+function startPromoSetsSync(){
+  if(!db) return;
+  if(typeof promoSetsUnsub === 'function'){ try{ promoSetsUnsub(); }catch(e){} }
+  promoSetsUnsub = null;
+  promoSetsState = promoSetsEmptyState();
+  const unsub = db.collection('promoSets').onSnapshot(snap => {
+    const rows = [];
+    snap.forEach(doc => { const r = sanitizePromoSet(doc.id, doc.data()); if(r) rows.push(r); });
+    rows.sort((a, b) => a.name.localeCompare(b.name, 'th') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    promoSetsState = { rows, loaded: true, denied: false, error: null };
+    __promoNameCache = null;
+    if(dataReady) safeRender();
+  }, err => {
+    const code = (err && err.code) || 'error';
+    console.warn('sync promoSets', err);
+    if(code === 'permission-denied') promoSetsState = { rows: [], loaded: false, denied: true, error: null };
+    else promoSetsState = Object.assign({}, promoSetsState, { error: code });
+    __promoNameCache = null;
+    if(dataReady) safeRender();
+  });
+  promoSetsUnsub = unsub;
+  listeners.push(unsub);
+}
+function promoSetRows(){ return (promoSetsState && promoSetsState.rows) || []; }
+function getPromoSet(id){ return promoSetRows().find(s => s.id === id) || null; }
+function isCentralPromoId(id){ return typeof id === 'string' && id.indexOf('cps_') === 0; }
+/* masterParts ของชุด ตามลำดับ itemIds · id ที่ถูกลบไปแล้ว = ข้าม (เหมือน addPromoChildLines) */
+function promoSetMasterParts(set){
+  const mps = state.masterParts || [];
+  return ((set && set.itemIds) || []).map(id => mps.find(m => m && m.id === id)).filter(m => m && String(m.name || '').trim());
+}
+/* partNameKey ของชื่อชุดโปรกลางทุกชุดที่โหลดอยู่ — ชิปอะไหล่กลางชื่อเดียวกันถูกซ่อน (§6.1) */
+function promoSetNameKeys(){
+  const o = {};
+  promoSetRows().forEach(s => { const k = partNameKey(s.name); if(k) o[k] = s; });
+  return o;
 }
 
 /* ================= v4.7.0 สต็อกอะไหล่ — ชั้นข้อมูล (parts-stock · docs/specs/parts-stock.backend.md §2/§4) =================
@@ -24016,7 +24136,8 @@ function addPromoChildLines(job, model, promo){
 
     job.partsNeeded.push({
       id: uid(), partName: mp.partName, variant: mp.variant || '',
-      qty: '1', unit: PAIR_UNIT,          // v5.1.14 — บรรทัดลูกโปรเป็น "1 คู่" เสมอ (ไม่ใช้ qty/unit ของรุ่นรถ)
+      // v5.1.14 — บรรทัดลูกโปรเป็น "1 คู่" (ไม่ใช้ qty/unit ของรุ่นรถ) · v6.1.3 — ยกเว้นแร็ค = "1 เส้น" (แก้ได้)
+      qty: '1', unit: isRackLine({ partName: mp.partName }) ? RACK_UNIT : PAIR_UNIT,
       brand: '', price: '', note: '',
       promoParent: promo.id
     });
@@ -24046,13 +24167,279 @@ function isPromoChild(p){ return !!(p && p.promoParent); }
    ตัดสินที่ชั้นแสดงผลที่เดียว ห้ามแก้ p (ใบเก่าที่เก็บ "2 ชิ้น" ไม่ถูกเขียนทับ ·
    บรรทัดเดี่ยวที่ย้ายเข้าชุดเก็บจำนวน/หน่วยเดิมไว้ เอาชุดออกแล้วได้คืน)
    ล็อกเฉพาะเมื่อหัวชุด (promoId ตรงกัน) ยังอยู่ในใบ — บรรทัดกำพร้าแก้ได้ตามเดิม */
+/* v6.1.3 — ข้อยกเว้นแร็ค (คำสั่งเจ้าของ 2026-12-01 · นิยาม: ชื่อหลัง partNameKey "ขึ้นต้น" แร็ค / เเร็ค / ซ่อมแร็ค / ซ่อมเเร็ค)
+   ลูกโปรที่เป็นแร็คแก้จำนวน/หน่วยได้ (ตั้งต้น 1 เส้น) · ยังเป็นลูกของชุดทุกอย่าง (ไม่มีราคา ไม่คิดเงินแยก ไม่มีป้ายราคารุ่นอื่น)
+   "ลูกหมากแร็ค" / "ยางกันฝุ่นแร็ค" ไม่ใช่แร็ค = ล็อก 1 คู่ตามปกติ · "เเร็ค" (เ สองตัว) = สะกดผิดที่พบจริงในรายการกลาง */
+const RACK_UNIT = 'เส้น';
+function isRackLine(p){
+  const k = partNameKey(p && p.partName).replace(/เเ/g, 'แ');
+  return /^(ซ่อม)?แร็ค/.test(k);
+}
 function promoLineLocked(job, p){
   if(!p || !p.promoParent || p.promoId || !job) return false;
+  if(isRackLine(p)) return false;   // v6.1.3 — แร็คแก้จำนวน/หน่วยได้
   return (job.partsNeeded || []).some(h => h && h.promoId && h.promoId === p.promoParent);
 }
 function promoLineQtyUnit(job, p){
   if(promoLineLocked(job, p)) return { qty: 1, unit: PAIR_UNIT, locked: true };
   return { qty: p ? p.qty : '', unit: p ? p.unit : '', locked: false };
+}
+
+/* ================= v6.1.3 central-promo-sets — ชุดโปรกลางในใบงาน (§6 · U2) =================
+   บรรทัดในใบใช้รูปเดิมของโปรรุ่นรถทุกอย่าง (หัวชุด promoId · ลูก promoParent · prePromo) ไม่มีฟิลด์ใหม่
+   แยกว่าเป็นโปรกลางด้วย prefix cps_ ของ promoId เท่านั้น
+   ป้ายลูกค้า / ใบพิมพ์ / LINE / jobPartsTotal ตัดสินจากธงอยู่แล้ว จึงไม่ต้องแก้ */
+
+/* ชุดโปรกลางที่แสดงเป็นชิปในใบนี้ — active เท่านั้น · ชื่อตรงกับโปรของรุ่นที่ active อยู่ = ของรุ่นชนะ (§6.1) */
+function centralPromoSetsForJob(job, modelActivePromos){
+  const taken = {};
+  (modelActivePromos || []).forEach(p => { const k = partNameKey(p && p.name); if(k) taken[k] = true; });
+  return promoSetRows().filter(s => promoStatus(s) === 'active' && !taken[partNameKey(s.name)]);
+}
+
+/* กันแตะเบิ้ล 450 ms แบบ onChipTap (ใช้ตัวจับเวลาชุดเดียวกัน คีย์คนละชุด) */
+function onCentralPromoChipTap(jobId, setId){
+  const key = 'cps|' + jobId + '|' + setId;
+  const now = Date.now();
+  if(now - (__chipTapAt[key] || 0) < 450) return;
+  __chipTapAt[key] = now;
+  toggleCentralPromoOnJob(jobId, setId);
+}
+
+/* บรรทัดธรรมดาที่ชื่อตรงชื่อชุด (ไม่มีชนิด) — ใช้เป็นหัวชุดเดิมได้ (AC-J6 / §7.2 ข้อ 2) */
+function centralPromoPlainHeads(job, set){
+  const key = partNameKey(set && set.name);
+  if(!key) return [];
+  return (job.partsNeeded || []).filter(p => p && !p.promoId && !p.promoParent
+    && partNameKey(p.partName) === key && partNameKey(p.variant || '') === '');
+}
+
+function toggleCentralPromoOnJob(jobId, setId){
+  const job = getJob(jobId);
+  if(!job) return;
+  job.partsNeeded = job.partsNeeded || [];
+  if(job.partsNeeded.some(p => p.promoId === setId)){ confirmRemoveCentralPromo(jobId, setId, 'chip'); return; }
+  const set = getPromoSet(setId);
+  if(!set) return;
+  // (d) มีบรรทัดธรรมดาชื่อชุดอยู่แล้ว → ห้ามสร้างหัวชุดที่สอง (คิดเงินชุดซ้ำ) ถามผูกบรรทัดเดิมแทน
+  const heads = centralPromoPlainHeads(job, set);
+  if(heads.length){ askAdoptCentralPromoHead(jobId, setId); return; }
+  // (b) ทับกับชุดที่อยู่ในใบแล้ว — ข้อความเดิมของ togglePromoOnJob ทุกตัวอักษร
+  const overlap = centralPromoOverlapOnJob(job, set);
+  if(overlap.names.length){
+    uiConfirm(
+      `ชุด "${set.name}" มีอะไหล่ซ้ำกับชุดที่อยู่ในใบแล้ว (${overlap.promoNames.join(', ')}):\n\n` +
+      overlap.names.slice(0, 5).map(n => '  • ' + n).join('\n') +
+      (overlap.names.length > 5 ? `\n  • (และอีก ${overlap.names.length - 5} รายการ)` : '') +
+      '\n\nใส่ทั้งสองชุด = อะไหล่ที่ซ้ำถูกคิดเงินในราคาชุดทั้งสองครั้ง',
+      () => {
+        // กล่องค้างได้นาน snapshot อาจแทนวัตถุใบงาน/ชุดไปแล้ว — หาใหม่จาก id
+        const j = getJob(jobId), s = getPromoSet(setId);
+        if(j && s) addCentralPromoToJob(j, s);
+      },
+      'ใส่ชุดนี้ด้วย', 'ไม่ใส่');
+    return;
+  }
+  addCentralPromoToJob(job, set);
+}
+
+function addCentralPromoToJob(job, set){
+  job.partsNeeded = job.partsNeeded || [];
+  if(job.partsNeeded.some(p => p.promoId === set.id)) return;
+  job.partsNeeded.push({
+    id: uid(), partName: set.name, variant:'', qty:'1', unit:'ชุด',
+    brand:'', price: set.price || '', note:'', promoId: set.id
+  });
+  addCentralPromoChildLines(job, set);
+  saveState();   // U2.1 a — ใส่ปกติไม่มี toast (ช่างเห็นบรรทัดขึ้นเอง)
+  render();
+  warnCentralPromoLeftoverLines(job, set);
+}
+
+/* ลูกของชุดโปรกลาง — กติกาเดียวกับ addPromoChildLines (v4.3.2 / v4.4.1 / v5.1.14 / แร็ค 6.1.3) แต่อะไหล่มาจาก masterParts */
+function addCentralPromoChildLines(job, set){
+  job.partsNeeded = job.partsNeeded || [];
+  let n = 0;
+  const seen = {};
+  promoSetMasterParts(set).forEach(mp => {
+    const k = partNameKey(mp.name);
+    if(seen[k]) return;
+    seen[k] = true;
+    const sameName = p => samePartLine(p, mp.name, '');
+    if(job.partsNeeded.some(p => p.promoParent === set.id && sameName(p))) return;
+    const plain = job.partsNeeded.find(p => !p.promoId && !p.promoParent && sameName(p));
+    if(plain){
+      plain.prePromo = { price: String(plain.price == null ? '' : plain.price) };
+      plain.promoParent = set.id;
+      plain.price = '';
+      n++;
+      return;
+    }
+    job.partsNeeded.push(promoChildLine(mp.name, set.id));
+    n++;
+  });
+  return n;
+}
+/* บรรทัดลูกใหม่ของชุดโปร: "1 คู่" ล็อก · ยกเว้นแร็ค = "1 เส้น" แก้ได้ (คำสั่งเจ้าของ 2026-12-01) */
+function promoChildLine(name, setId){
+  return { id: uid(), partName: name, variant: '', qty: '1', unit: isRackLine({ partName: name }) ? RACK_UNIT : PAIR_UNIT,
+           brand: '', price: '', note: '', promoParent: setId };
+}
+
+function centralPromoOverlapOnJob(job, set){
+  const names = [], promoNames = [];
+  promoSetMasterParts(set).forEach(mp => {
+    const hit = (job.partsNeeded || []).find(p => p.promoParent && p.promoParent !== set.id && samePartLine(p, mp.name, ''));
+    if(!hit) return;
+    if(names.indexOf(mp.name) < 0) names.push(mp.name);
+    const head = (job.partsNeeded || []).find(p => p.promoId === hit.promoParent);
+    const pn = head ? head.partName : '';
+    if(pn && promoNames.indexOf(pn) < 0) promoNames.push(pn);
+  });
+  return { names, promoNames };
+}
+
+function warnCentralPromoLeftoverLines(job, set){
+  const left = [];
+  const seen = {};
+  promoSetMasterParts(set).forEach(mp => {
+    const k = partNameKey(mp.name);
+    if(seen[k]) return;
+    seen[k] = true;
+    const n = (job.partsNeeded || []).filter(p => !p.promoId && !p.promoParent && samePartLine(p, mp.name, '')).length;
+    if(n) left.push(`  • ${mp.name} — ${n} บรรทัด`);
+  });
+  if(!left.length) return;
+  uiModal({
+    message: `ใส่ชุด "${set.name}" แล้ว แต่ยังมีรายการชื่อเดียวกันอยู่นอกชุด (ยังคิดเงินแยก):\n\n` +
+             left.join('\n') +
+             '\n\nถ้าเป็นชิ้นเดียวกับในชุด ให้ลบบรรทัดนั้นออกเอง ถ้าลูกค้าเอาเพิ่มจริง ปล่อยไว้ได้',
+    okLabel: 'รับทราบ',
+    cancelLabel: 'ปิด',
+    onOk: () => {}
+  });
+}
+
+/* (e) เอาชุดโปรกลางออก — ต้องยืนยันเสมอ (หัวชุดที่ผูกจากบรรทัดเดิมคือเงินที่ช่างคีย์เอง ไม่มีเลิกทำ)
+   via = 'chip' (แตะชิปซ้ำ) | 'trash' (ถังขยะที่หัวชุด) · โปรรุ่นรถไม่ผ่านตรงนี้ (AC-C1) */
+function confirmRemoveCentralPromo(jobId, setId, via){
+  const job = getJob(jobId);
+  if(!job) return;
+  const head = (job.partsNeeded || []).find(p => p.promoId === setId);
+  if(!head) return;
+  const kids = (job.partsNeeded || []).filter(p => p.promoParent === setId);
+  const mine = kids.filter(p => p.prePromo).length;
+  const made = kids.length - mine;
+  const hp = parseLinePrice(head.price);
+  const msg = `เอาชุด "${head.partName}" ออกจากใบนี้?\n\n` +
+    `บรรทัดหัวชุด ${hp ? '฿' + fmtMoney(hp) : '(ยังไม่ใส่ราคา)'} จะหายไป\n` +
+    `รายการที่ชุดใส่ให้ ${made} บรรทัดหายตาม · รายการที่คีย์ไว้เอง ${mine} บรรทัดได้ราคาเดิมคืน`;
+  uiConfirm(msg, () => {
+    const j = getJob(jobId);
+    if(!j || !(j.partsNeeded || []).some(p => p.promoId === setId)) return;
+    j.partsNeeded = j.partsNeeded.filter(p => p.promoId !== setId);
+    const back = restorePromoChildLines(j, setId);
+    if(via === 'trash') flashToast(back ? `ลบชุดโปรแล้ว · คืนรายการที่คีย์ไว้เอง ${back} บรรทัด` : 'ลบชุดโปรแล้ว');
+    else flashToast(back ? `เอาชุดโปรออกแล้ว · คืนรายการที่คีย์ไว้เอง ${back} บรรทัด` : 'เอาชุดโปรออกแล้ว');
+    saveState(true);
+    render();
+  }, 'เอาชุดออก', 'ไม่เอาออก');
+}
+
+/* (d) ผูกบรรทัดธรรมดาชื่อชุดที่มีอยู่เป็นหัวชุด (AC-J6 + PM 2026-11-30: เพิ่มลูกที่ยังไม่มีในใบให้ด้วย) */
+function askAdoptCentralPromoHead(jobId, setId){
+  const job = getJob(jobId), set = getPromoSet(setId);
+  if(!job || !set) return;
+  const heads = centralPromoPlainHeads(job, set);
+  if(!heads.length) return;
+  const h = heads[0];
+  const hp = parseLinePrice(h.price);
+  let msg = `ในใบนี้มีบรรทัด "${h.partName}" ${hp ? 'ราคา ฿' + fmtMoney(hp) : 'ราคา (ยังไม่ใส่)'} อยู่แล้ว\n\n` +
+    'ผูกบรรทัดนี้เป็นหัวชุด — ราคาเดิมไม่เปลี่ยน ยอดรวมไม่เพิ่ม\n' +
+    '  • รายการในชุดที่ยังไม่มีราคา → ย้ายเข้าชุด ล็อก 1 คู่\n' +
+    '  • รายการที่มีราคาแยกอยู่ → ไม่แตะ ยังคิดเงินแยก\n' +
+    '  • รายการในชุดที่ยังไม่มีในใบ → เพิ่มให้ ล็อก 1 คู่';
+  if(heads.length > 1) msg += `\n\nมีบรรทัดชื่อนี้ ${heads.length} บรรทัด — ผูกบรรทัดแรก ที่เหลือตรวจเอง`;
+  uiModal({ message: msg, okLabel: 'ผูกเป็นหัวชุด', cancelLabel: 'ไม่ทำอะไร', onOk: () => adoptCentralPromoHead(jobId, setId) });
+}
+function adoptCentralPromoHead(jobId, setId){
+  // กล่องค้างได้นาน — หาใบ/ชุดใหม่จาก id แล้วคิดแผนใหม่จากใบปัจจุบัน
+  const job = getJob(jobId), set = getPromoSet(setId);
+  if(!job || !set) return;
+  job.partsNeeded = job.partsNeeded || [];
+  if(job.partsNeeded.some(p => p.promoId === setId)) return;
+  const plan = planCentralPromoBind(job, set);
+  if(!plan.head) return;
+  applyCentralPromoBind(job, setId, plan);
+  // อะไหล่ในชุดที่ยังไม่มีในใบเลย → เพิ่มให้ (ราคาว่าง · ยอดไม่เปลี่ยน) เฉพาะตอนช่างแตะชิปเอง
+  plan.missing.forEach(name => job.partsNeeded.push(promoChildLine(name, setId)));
+  const moved = plan.bind.length + plan.missing.length;
+  saveState(true);
+  render();
+  flashToast(`ผูก "${set.name}" แล้ว · ย้ายเข้าชุด ${moved} รายการ`);
+  const priced = plan.flags.filter(f => f.kind === 'priced');
+  if(priced.length){
+    uiModal({
+      message: `ผูก "${set.name}" แล้ว แต่รายการเหล่านี้มีราคาแยกอยู่ (ยังคิดเงินแยก):\n\n` +
+        priced.map(f => `  • ${jobPartLabel(f.row)} — ฿${fmtMoney(parseLinePrice(f.row.price))}`).join('\n') +
+        '\n\nถ้ารวมอยู่ในชุดแล้ว ให้ลบราคาหรือลบบรรทัดนั้นเอง',
+      okLabel: 'รับทราบ', cancelLabel: 'ปิด', onOk: () => {}
+    });
+  }
+}
+
+/* ---------- แผนผูก (ใช้ร่วม: กล่อง d ในใบงาน + ปุ่มซ่อมของแอดมิน §7.2 / B8 / B9) ----------
+   ฟังก์ชันล้วน ไม่แก้ job · คืน
+     head / headIdx / headAlready   — หัวชุด (มี promoId ของชุดแล้ว = ใช้บรรทัดนั้น ไม่หาหัวใหม่ · B8)
+     dupHeads [{row, idx}]          — บรรทัดชื่อชุดที่เหลือ (ไม่แตะ · รายงาน "หัวชุดซ้ำ")
+     bind [row] / bindIdx           — ลูกที่จะผูก: บรรทัดแรกชื่อตรง ไม่มีชนิด และ parseLinePrice === 0 (B9/S3)
+     flags [{kind, row}]            — priced (มีราคาแยก · บวกหรือลบ) / variant (ชนิดไม่ตรง) / dup (ซ้ำนอกชุด)
+     missing [ชื่อ]                 — อะไหล่ในชุดที่ไม่มีในใบเลย
+     changes                        — จำนวนบรรทัดที่จะเปลี่ยน (0 = ใบนี้ไม่ต้องทำอะไร → idempotent) */
+function planCentralPromoBind(job, set){
+  const P = (job && job.partsNeeded) || [];
+  const out = { head: null, headIdx: -1, headAlready: false, dupHeads: [], bind: [], bindIdx: [], flags: [], missing: [], changes: 0 };
+  if(!set) return out;
+  const key = partNameKey(set.name);
+  const plainHeads = [];
+  P.forEach((p, i) => {
+    if(p && key && !p.promoId && !p.promoParent && partNameKey(p.partName) === key && partNameKey(p.variant || '') === '') plainHeads.push({ row: p, idx: i });
+  });
+  const boundIdx = P.findIndex(p => p && p.promoId === set.id);
+  if(boundIdx >= 0){ out.head = P[boundIdx]; out.headIdx = boundIdx; out.headAlready = true; out.dupHeads = plainHeads; }
+  else if(plainHeads.length){ out.head = plainHeads[0].row; out.headIdx = plainHeads[0].idx; out.dupHeads = plainHeads.slice(1); }
+  else return out;
+  const used = [];
+  const seen = {};
+  promoSetMasterParts(set).forEach(mp => {
+    const nk = partNameKey(mp.name);
+    if(!nk || seen[nk]) return;
+    seen[nk] = true;
+    if(P.some(p => p && p.promoParent === set.id && samePartLine(p, mp.name, ''))) return;   // ผูกแล้ว ข้ามเงียบ ๆ
+    const free = p => p && !p.promoId && !p.promoParent && used.indexOf(p) < 0;
+    const cands = P.filter(p => free(p) && samePartLine(p, mp.name, ''));
+    const variants = P.filter(p => free(p) && partNameKey(p.partName) === nk && partNameKey(p.variant || '') !== '');
+    variants.forEach(r => out.flags.push({ kind: 'variant', row: r }));
+    if(!cands.length){ if(!variants.length) out.missing.push(mp.name); return; }
+    const first = cands[0];
+    used.push(first);
+    if(parseLinePrice(first.price) === 0){ out.bind.push(first); out.bindIdx.push(P.indexOf(first)); }
+    else out.flags.push({ kind: 'priced', row: first });
+    cands.slice(1).forEach(r => out.flags.push({ kind: 'dup', row: r }));
+  });
+  out.changes = (out.headAlready ? 0 : 1) + out.bind.length;
+  return out;
+}
+/* ผูกตามแผน: หัวชุด = เพิ่ม promoId อย่างเดียว · ลูก = promoParent + prePromo{price เดิม} — ห้ามแก้ราคา/จำนวน/หน่วย */
+function applyCentralPromoBind(job, setId, plan){
+  const P = job.partsNeeded || [];
+  if(!plan.headAlready && P[plan.headIdx]) P[plan.headIdx].promoId = setId;
+  plan.bindIdx.forEach(i => {
+    const r = P[i];
+    if(!r) return;
+    r.prePromo = { price: String(r.price == null ? '' : r.price) };
+    r.promoParent = setId;
+  });
 }
 
 /* v4.6.1 — ตัวหุ้มสำหรับ "การแตะชิป" โดยเฉพาะ
@@ -24421,6 +24808,8 @@ function removeJobPart(jobId, partRowId, stockNote){
     flashToast(`"${row.partName}" รวมอยู่ในชุดโปรแล้ว ถ้าจะเอาออกให้ลบที่บรรทัดชุดโปร`);
     return;
   }
+  /* v6.1.3 — ถังขยะที่หัวชุดโปรกลาง (cps_) = ถามก่อนเสมอ (U2.1 e) · โปรรุ่นรถคงพฤติกรรมเดิม */
+  if(row && row.promoId && isCentralPromoId(row.promoId)){ confirmRemoveCentralPromo(jobId, row.promoId, 'trash'); return; }
   /* ถามเฉพาะเมื่อรู้แน่ว่ามีของเบิกค้าง (move ของใบที่เปิดอยู่) — ไม่รอเน็ต ไม่ทำให้การลบช้า */
   if(row && typeof stockNote !== 'string' && stockRowHasOut(jobId, partRowId)){
     askStockBackDialog(jobId, 'removeLine', [partRowId], r => {
@@ -27431,7 +27820,9 @@ function jobPickableParts(job){
      ตอนนี้พาราคา/จำนวน/หน่วยที่เคยคีย์มาด้วย แต่เฉพาะเมื่อเป็นราคาของรถรุ่นเดียวกัน
      ราคาแร็ค ALPHARD ต้องไม่ไปโผล่ในใบเสนอราคาของ VIOS */
   const tag = jobVehicleTag(job);
-  const items = (state.masterParts || []).map(mp => {
+  /* v6.1.3 — ชิปอะไหล่กลางที่ชื่อตรงกับชุดโปรกลาง = ซ่อน (กดเป็นบรรทัดธรรมดาไม่ได้อีก · "+ เพิ่มทั้งหมด" ข้ามด้วย) */
+  const cpsNames = promoSetNameKeys();
+  const items = (state.masterParts || []).filter(mp => !cpsNames[partNameKey(mp && mp.name)]).map(mp => {
     const mine = (tag && mp.lastPriceByModel) ? mp.lastPriceByModel[tag] : null;
     const has  = !!(mine && mine.price);
     return { id: 'master-' + mp.id, partName: mp.name, category: mp.category,
@@ -27550,19 +27941,17 @@ function renderJobPartsEditor(job){
   </div>`;
 
   if(picker.items.length){
-    html += `<div style="margin-top:16px;">
-      <div class="muted" style="margin-bottom:8px;">
-        เลือกจาก${picker.source === 'model' ? 'รุ่นรถ' : 'รายการกลาง'} — ${escapeHtml(picker.label)} (แตะเพื่อเพิ่ม/เอาออก)
-        ${picker.source === 'master' ? '<br>รถคันนี้ไม่ได้ผูกกับรุ่นรถในระบบ จึงแสดงรายการอะไหล่กลางให้เลือกแทน (ราคาต้องกรอกเอง)' : ''}
-      </div>`;
     // Active promotions on this vehicle's model — a bundle price, so it goes in as one
     // line item rather than expanding into its individual parts. Only makes sense when
     // there's an actual model to pull promotions from (not the master-parts fallback),
     // and only ones currently running (matches what the print preview shows).
+    /* v6.1.3 central-promo-sets — ชุดโปรกลางต่อท้ายโปรของรุ่นในหัว "รายการโปรโมชั่น" หัวเดียว ทั้งรถผูกรุ่นและไม่ผูกรุ่น
+       (หัวโปรยกออกจาก if(picker.source === 'model') · ไม่มีโปรใด ๆ = ไม่มีหัว เหมือน 6.1.2) */
+    let activePromos = [];
     if(picker.source === 'model'){
       const jobModel = getJobModel(job);
       const jobMileage = Number(job.mileageIn) || null;
-      const activePromos = (jobModel && jobModel.promotions || []).filter(p => {
+      activePromos = (jobModel && jobModel.promotions || []).filter(p => {
         if(promoStatus(p) !== 'active') return false;
         // A promo with a mileage range only makes sense for cars actually in that
         // range — a car with no recorded mileage can't be checked, so it's left
@@ -27573,7 +27962,15 @@ function renderJobPartsEditor(job){
         }
         return true;
       });
-      if(activePromos.length){
+    }
+    const centralSets = centralPromoSetsForJob(job, activePromos);
+    html += `<div style="margin-top:16px;">
+      <div class="muted" style="margin-bottom:8px;">
+        เลือกจาก${picker.source === 'model' ? 'รุ่นรถ' : 'รายการกลาง'} — ${escapeHtml(picker.label)} (แตะเพื่อเพิ่ม/เอาออก)
+        ${picker.source === 'master' ? '<br>รถคันนี้ไม่ได้ผูกกับรุ่นรถในระบบ จึงแสดงรายการอะไหล่กลางให้เลือกแทน (ราคาต้องกรอกเอง)' : ''}${centralSets.length ? ' · ชุดโปรราคารวมอยู่ที่หัวชุดแล้ว ไม่ต้องกรอกราคารายการในชุด' : ''}
+      </div>`;
+    {
+      if(activePromos.length || centralSets.length){
         html += `<div class="chk-cat-label">${icon('gift',13)} รายการโปรโมชั่น</div><div class="checklist-grid">`;
         activePromos.forEach(promo => {
           const on = parts.some(p => p.promoId === promo.id);
@@ -27582,6 +27979,11 @@ function renderJobPartsEditor(job){
             : '';
           const label = (promo.price ? `${promo.name} — ฿${promo.price}` : promo.name) + mileageTag;
           html += `<span class="chk-chip promo-pick-chip ${on?'checked':''}" onclick="togglePromoOnJob(${escapeAttr(JSON.stringify(String(job.id)))},${escapeAttr(JSON.stringify(String(promo.id)))})">${escapeHtml(label)}</span>`;
+        });
+        centralSets.forEach(set => {
+          const on = parts.some(p => p.promoId === set.id);
+          const label = set.price ? `${set.name} — ฿${set.price}` : set.name;
+          html += `<span class="chk-chip promo-pick-chip ${on?'checked':''}" title="ชุดโปรกลาง" onclick="onCentralPromoChipTap(${escapeAttr(JSON.stringify(String(job.id)))},${escapeAttr(JSON.stringify(String(set.id)))})">${escapeHtml(label)}</span>`;
         });
         html += `</div>`;
       }
@@ -29421,6 +29823,8 @@ function renderMasterTab(){
   html += `</tbody></table></div>
   </div>`;
 
+  html += renderPromoSetsCard();   // v6.1.3 central-promo-sets — แอดมินเท่านั้น (พนักงาน = '')
+
   html += `<div class="card">
     <h3>+ เพิ่มอะไหล่ใหม่</h3>
     <button class="btn secondary" onclick="addMasterPartPrompt()">+ เพิ่มทีละรายการ</button>
@@ -29494,6 +29898,435 @@ function renderMasterTab(){
     ${woFull ? '<p class="muted" style="margin:6px 0 0;">ครบ 30 ตัวเลือกแล้ว — ลบตัวที่ไม่ใช้ก่อน</p>' : ''}
   </div>`;
   return html;
+}
+
+/* ================= v6.1.3 central-promo-sets — การ์ดตั้งค่า "ชุดโปรกลาง" (U1) + ซ่อมใบงานที่เปิดอยู่ (§7 · U4) =================
+   แอดมินเท่านั้น: พนักงานไม่ render การ์ดเลย และทุกฟังก์ชันปฏิเสธเองด้วย canManageCatalog() (ไม่พึ่งการซ่อนปุ่ม)
+   ฟอร์มอยู่ในหน้า ค่าร่างเก็บใน view.cpsForm (render() / snapshot ใด ๆ ต้องไม่ทำฟอร์มหาย · บทเรียน v3.46.0)
+   ทุกค่าที่มาจากผู้ใช้ (ชื่อชุด ชื่ออะไหล่ ทะเบียน เลขใบ ชนิด) ผ่าน escapeHtml/escapeAttr */
+const PROMO_SET_NOT_ADMIN = 'เฉพาะผู้ดูแลระบบเท่านั้น';
+const PROMO_SET_OFFLINE = 'ออฟไลน์อยู่ — สร้าง/แก้/ลบชุดโปรต้องต่อเน็ตก่อน';
+
+function promoSetDatesText(s){
+  const a = s.dateStart ? fmtDateBE(s.dateStart) : '', b = s.dateEnd ? fmtDateBE(s.dateEnd) : '';
+  if(a && b) return a + ' – ' + b;
+  if(b) return 'ถึง ' + b;
+  if(a) return a + ' – ไม่มีกำหนด';
+  return '';
+}
+/* ชุดโปรกลางอื่นที่ชื่อชนกัน (partNameKey · ไม่นับตัวเองตอนแก้) */
+function promoSetDupOf(name, selfId){
+  const k = partNameKey(name);
+  if(!k) return null;
+  return promoSetRows().find(s => s.id !== selfId && partNameKey(s.name) === k) || null;
+}
+function promoSetMasterHit(name){
+  const k = partNameKey(name);
+  return k ? ((state.masterParts || []).find(m => m && partNameKey(m.name) === k) || null) : null;
+}
+
+function renderPromoSetsCard(){
+  if(!canManageCatalog()) return '';
+  const e = escapeHtml;
+  const st = promoSetsState || promoSetsEmptyState();
+  const rows = promoSetRows();
+  const offline = stockUiOffline();
+  const loading = !st.loaded && !st.denied && !st.error;
+  const f = view.cpsForm || null;
+  let html = `<div class="card cps-card">
+    <h3>ชุดโปรกลาง (ใช้ได้กับรถทุกคัน)</h3>
+    <p class="muted">ใช้กับรถที่ไม่ได้ผูกรุ่น และรถทุกรุ่น · ราคาอยู่ที่หัวชุด รายการในชุดล็อก 1 คู่</p>
+    ${offline ? `<div class="cc-note" style="margin:0 0 10px;">${e(PROMO_SET_OFFLINE)}</div>` : ''}
+    <div class="cps-actions">
+      <button type="button" class="btn" ${(loading || offline || st.denied || f) ? 'disabled' : ''} onclick="openPromoSetForm('')">+ สร้างชุดโปรกลาง</button>
+      <button type="button" class="btn secondary" ${(loading || !rows.length) ? 'disabled title="สร้างชุดโปรกลางก่อน"' : ''} onclick="openPromoSetRepair()">${icon('search',13)} ตรวจใบงานที่เปิดอยู่</button>
+    </div>`;
+  if(st.denied || (st.error && !rows.length)){
+    html += `<div class="cc-err">โหลดชุดโปรกลางไม่ได้ — รีเฟรชหน้า ถ้ายังไม่ได้ แจ้งเจ้าของ (อาจยังไม่ได้ publish กฎ Firestore)</div>`;
+  } else if(loading){
+    html += `<p class="muted">กำลังโหลดชุดโปร…</p>`;
+  } else {
+    if(f && !f.id) html += promoSetFormHtml(f);
+    if(!rows.length && !(f && !f.id)){
+      html += `<div class="empty-state">ยังไม่มีชุดโปรกลาง — กด "+ สร้างชุดโปรกลาง" เพื่อเริ่ม</div>`;
+    }
+    rows.forEach(s => { html += (f && f.id === s.id) ? promoSetFormHtml(f) : promoSetCardHtml(s, offline || !!f); });
+  }
+  html += `</div>`;
+  return html;
+}
+
+function promoSetCardHtml(s, disabled){
+  const e = escapeHtml;
+  const mps = state.masterParts || [];
+  const names = [];
+  let gone = 0;
+  s.itemIds.forEach(id => { const m = mps.find(x => x && x.id === id); if(m) names.push(m.name); else gone++; });
+  const status = promoStatus(s);
+  const dates = promoSetDatesText(s);
+  const hit = promoSetMasterHit(s.name);
+  return `<div class="promo-card cps-set">
+    <div class="ptitle cps-title"><span class="cps-name">${e(s.name)}</span><span class="promo-status ${e(status)}">${e(promoStatusLabel(status))}</span></div>
+    <div class="pprice">${s.price ? '฿' + e(fmtMoney(parseMoney(s.price))) : 'ไม่มีราคาชุด'} · ${e(names.length)} รายการ</div>
+    <div class="pitems cps-items">${e(names.join(', '))}${gone ? e(' (ถูกลบแล้ว ' + gone + ' รายการ)') : ''}</div>
+    ${hit ? `<div class="cc-note" style="margin-top:0;">${e('ชิปอะไหล่ "' + hit.name + '" ถูกซ่อนจากหน้าเลือกอะไหล่ (ใช้ชุดนี้แทน)')}</div>` : ''}
+    ${dates ? `<div class="promo-dates">${e(dates)}</div>` : ''}
+    <div class="cps-card-btns">
+      <button type="button" class="btn secondary small" ${disabled ? 'disabled' : ''} onclick="openPromoSetForm(${escapeAttr(JSON.stringify(String(s.id)))})">แก้ไข</button>
+      <button type="button" class="btn danger small" ${disabled ? 'disabled' : ''} onclick="confirmDeletePromoSet(${escapeAttr(JSON.stringify(String(s.id)))})">ลบชุดนี้</button>
+    </div>
+  </div>`;
+}
+
+function promoSetNameMsgHtml(f){
+  const e = escapeHtml;
+  const dup = promoSetDupOf(f.name, f.id || '');
+  if(dup) return `<div class="cc-err" style="margin-top:4px;">${e('มีชุดโปรกลางชื่อ "' + dup.name + '" อยู่แล้ว — ตั้งชื่ออื่น หรือแก้ชุดเดิม')}</div>`;
+  if(promoSetMasterHit(f.name)) return `<div class="cc-note" style="margin-top:4px;">มีอะไหล่ชื่อนี้ในรายการกลาง — ชิปอะไหล่ตัวนั้นจะถูกซ่อน ใช้ชุดนี้แทน</div>`;
+  return '';
+}
+function promoSetFormHtml(f){
+  const e = escapeHtml;
+  const mps = (state.masterParts || []).filter(m => m && m.id && BRANCH_DOC_ID_RE.test(String(m.id)) && String(m.name || '').trim());
+  const n = f.itemIds.length, full = n >= PROMO_SET_MAX_ITEMS;
+  const offline = stockUiOffline();
+  const qk = partNameKey(f.q || '');
+  let shown = 0;
+  let list = '';
+  groupByCategory(mps).forEach(group => {
+    let rowsHtml = '', vis = 0;
+    group.items.forEach(m => {
+      const on = f.itemIds.indexOf(m.id) >= 0;
+      const k = partNameKey(m.name);
+      const hide = !!qk && k.indexOf(qk) < 0;
+      if(!hide) vis++;
+      rowsHtml += `<label class="pp-row cps-item" data-key="${escapeAttr(k)}"${hide ? ' style="display:none;"' : ''}><span class="pp-pick"><input type="checkbox" value="${escapeAttr(m.id)}" ${on ? 'checked' : ''} ${(full && !on) ? 'disabled' : ''} onchange="onPromoSetPick(this)"> ${e(m.name)}</span></label>`;
+    });
+    shown += vis;
+    list += `<div class="cps-group"${vis ? '' : ' style="display:none;"'}><div class="chk-cat-label">${e(group.category)}</div>${rowsHtml}</div>`;
+  });
+  return `<div class="promo-card cps-form" id="cps-form">
+    <div class="ptitle">${f.id ? e('แก้ชุดโปร "' + (f.origName || f.name) + '"') : 'สร้างชุดโปรกลาง'}</div>
+    <div class="pv-intake-row cps-row">
+      <div class="field"><label for="cps-name">ชื่อชุดโปร *</label><input type="text" id="cps-name" maxlength="${PROMO_SET_NAME_MAX}" value="${escapeAttr(f.name)}" oninput="onPromoSetFormInput('name', this.value)">
+        <div id="cps-name-msg">${promoSetNameMsgHtml(f)}</div></div>
+      <div class="field"><label for="cps-price">ราคาชุด (บาท)</label><input type="text" id="cps-price" inputmode="decimal" placeholder="บาท" value="${escapeAttr(f.price)}" oninput="onPromoSetFormInput('price', this.value)"></div>
+    </div>
+    <div class="pv-intake-row cps-row">
+      <div class="field"><label for="cps-ds">เริ่มเมื่อ</label><input type="date" id="cps-ds" value="${escapeAttr(f.dateStart)}" oninput="onPromoSetFormInput('dateStart', this.value)"></div>
+      <div class="field"><label for="cps-de">จบเมื่อ (เว้นว่าง = ไม่มีกำหนด)</label><input type="date" id="cps-de" value="${escapeAttr(f.dateEnd)}" oninput="onPromoSetFormInput('dateEnd', this.value)"></div>
+    </div>
+    <label>อะไหล่ในชุด * <span class="muted" id="cps-count">เลือกแล้ว ${e(n)}/${PROMO_SET_MAX_ITEMS}</span></label>
+    <div class="muted" id="cps-full">${full ? 'ครบ 30 รายการแล้ว — เอาบางตัวออกก่อน' : ''}</div>
+    ${mps.length ? `<div class="search-wrap" style="margin:6px 0;">${icon('search',14)}<input type="search" id="cps-q" placeholder="ค้นหาชื่ออะไหล่" value="${escapeAttr(f.q || '')}" oninput="onPromoSetSearch(this.value)"></div>
+    <div class="checklist cps-list" id="cps-list">${list}</div>
+    <div class="muted" id="cps-nores"${(qk && !shown) ? '' : ' style="display:none;"'}>${(qk && !shown) ? e('ไม่พบอะไหล่ "' + f.q + '"') : ''}</div>`
+    : `<div class="empty-state">ยังไม่มีอะไหล่ในรายการกลาง — เพิ่มอะไหล่ก่อน แล้วค่อยสร้างชุด</div>`}
+    <div id="cps-err">${f.err ? `<div class="cc-err" style="margin-top:8px;">${e(f.err)}</div>` : ''}</div>
+    <div class="cps-form-btns">
+      <button type="button" class="btn" id="cps-save" ${(view.cpsSaving || offline || !mps.length) ? 'disabled' : ''} onclick="submitPromoSetForm()">${view.cpsSaving ? 'กำลังบันทึก…' : 'บันทึกชุดโปร'}</button>
+      <button type="button" class="btn secondary" onclick="cancelPromoSetForm()">ยกเลิก</button>
+    </div>
+    ${f.id ? `<div class="cc-note">แก้ตรงนี้มีผลกับใบงานใหม่เท่านั้น ใบที่ใส่ชุดไปแล้วไม่เปลี่ยน</div>` : ''}
+  </div>`;
+}
+function promoSetFormSnap(f){
+  return JSON.stringify([f.name, f.price, f.dateStart, f.dateEnd, f.itemIds.slice().sort()]);
+}
+function openPromoSetForm(id){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  if(view.cpsForm) return;   // เปิดได้ทีละฟอร์ม
+  const s = id ? getPromoSet(id) : null;
+  if(id && !s) return;
+  const f = s
+    ? { id: s.id, origName: s.name, name: s.name, price: s.price, dateStart: s.dateStart, dateEnd: s.dateEnd, itemIds: s.itemIds.slice(), q: '', err: '' }
+    : { id: '', origName: '', name: '', price: '', dateStart: '', dateEnd: '', itemIds: [], q: '', err: '' };
+  f.snap = promoSetFormSnap(f);
+  view.cpsForm = f;
+  render();
+}
+function onPromoSetFormInput(field, value){
+  const f = view.cpsForm;
+  if(!f || ['name', 'price', 'dateStart', 'dateEnd'].indexOf(field) < 0) return;
+  f[field] = String(value == null ? '' : value);
+  if(field === 'name'){ const el = document.getElementById('cps-name-msg'); if(el) el.innerHTML = promoSetNameMsgHtml(f); }
+}
+function onPromoSetPick(el){
+  const f = view.cpsForm;
+  if(!f || !el) return;
+  const id = String(el.value || '');
+  const i = f.itemIds.indexOf(id);
+  if(el.checked && i < 0){
+    if(f.itemIds.length >= PROMO_SET_MAX_ITEMS){ el.checked = false; flashToast('ครบ 30 รายการแล้ว — เอาบางตัวออกก่อน'); return; }
+    f.itemIds.push(id);
+  } else if(!el.checked && i >= 0) f.itemIds.splice(i, 1);
+  const full = f.itemIds.length >= PROMO_SET_MAX_ITEMS;
+  const c = document.getElementById('cps-count'); if(c) c.textContent = 'เลือกแล้ว ' + f.itemIds.length + '/' + PROMO_SET_MAX_ITEMS;
+  const fu = document.getElementById('cps-full'); if(fu) fu.textContent = full ? 'ครบ 30 รายการแล้ว — เอาบางตัวออกก่อน' : '';
+  const list = document.getElementById('cps-list');
+  if(list && list.querySelectorAll) list.querySelectorAll('input[type=checkbox]').forEach(cb => { cb.disabled = full && !cb.checked; });
+}
+/* ค้นหา: กรองใน DOM ของฟอร์มเอง ไม่เรียก render() (กันคีย์บอร์ด iOS เด้ง) · ที่ติ๊กไว้แต่ถูกกรองออกยังนับและยังถูกบันทึก */
+function onPromoSetSearch(q){
+  const f = view.cpsForm;
+  if(!f) return;
+  f.q = String(q == null ? '' : q);
+  const qk = partNameKey(f.q);
+  const list = document.getElementById('cps-list');
+  if(!list || !list.querySelectorAll) return;
+  let shown = 0;
+  list.querySelectorAll('.cps-group').forEach(g => {
+    let vis = 0;
+    g.querySelectorAll('.cps-item').forEach(r => {
+      const ok = !qk || String(r.getAttribute('data-key') || '').indexOf(qk) >= 0;
+      r.style.display = ok ? '' : 'none';
+      if(ok) vis++;
+    });
+    g.style.display = vis ? '' : 'none';
+    shown += vis;
+  });
+  const nr = document.getElementById('cps-nores');
+  if(nr){ nr.textContent = (qk && !shown) ? 'ไม่พบอะไหล่ "' + f.q + '"' : ''; nr.style.display = (qk && !shown) ? '' : 'none'; }
+}
+function cancelPromoSetForm(){
+  const f = view.cpsForm;
+  if(!f) return;
+  const close = () => { view.cpsForm = null; view.cpsSaving = false; render(); };
+  if(promoSetFormSnap(f) === f.snap){ close(); return; }
+  uiConfirm('ทิ้งที่แก้ไว้ในชุดโปรนี้?', close, 'ทิ้งที่แก้', 'แก้ต่อ');
+}
+function submitPromoSetForm(){
+  const f = view.cpsForm;
+  if(!f || view.cpsSaving) return;
+  return savePromoSet({ id: f.id || undefined, name: f.name, price: f.price, itemIds: f.itemIds.slice(), dateStart: f.dateStart, dateEnd: f.dateEnd });
+}
+function promoSetFormError(msg){
+  flashToast(msg);
+  const f = view.cpsForm;
+  if(!f) return;
+  f.err = msg;
+  const el = document.getElementById('cps-err');
+  if(el) el.innerHTML = `<div class="cc-err" style="margin-top:8px;">${escapeHtml(msg)}</div>`;
+}
+
+/* บันทึกชุดโปรกลาง — เขียนตรง .doc(id).set(payload) ทีละเอกสาร นอก batch ของ flushState (B3)
+   payload = 9 คีย์ตามกฎ S1: id(==docId) name price itemIds dateStart dateEnd updatedAt updatedBy updatedByUid(==auth uid)
+   ไม่แก้ promoSetsState เอง (ตัวฟังสะท้อนเอง) · ล้ม = toast + ฟอร์มยังเปิด ค่าครบ · ใบงานไม่กระทบ (AC-D4) */
+function savePromoSet(draft){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  if(stockUiOffline() || !db){ flashToast(PROMO_SET_OFFLINE); return; }
+  draft = draft || {};
+  const name = String(draft.name == null ? '' : draft.name).trim();
+  const draftId = typeof draft.id === 'string' && PROMO_SET_ID_RE.test(draft.id) ? draft.id : '';
+  if(!name){ promoSetFormError('ใส่ชื่อชุดโปร'); return; }
+  if(name.length > PROMO_SET_NAME_MAX){ promoSetFormError('ชื่อชุดโปรยาวเกิน ' + PROMO_SET_NAME_MAX + ' ตัวอักษร'); return; }
+  const dup = promoSetDupOf(name, draftId);
+  if(dup){ promoSetFormError('มีชุดโปรกลางชื่อ "' + dup.name + '" อยู่แล้ว — ตั้งชื่ออื่น หรือแก้ชุดเดิม'); return; }
+  const mps = state.masterParts || [];
+  const itemIds = [];
+  (Array.isArray(draft.itemIds) ? draft.itemIds : []).forEach(x => {
+    if(typeof x === 'string' && BRANCH_DOC_ID_RE.test(x) && itemIds.indexOf(x) < 0 && mps.some(m => m && m.id === x)) itemIds.push(x);
+  });
+  if(!itemIds.length){ promoSetFormError('เลือกอะไหล่ในชุดอย่างน้อย 1 รายการ'); return; }
+  if(itemIds.length > PROMO_SET_MAX_ITEMS){ promoSetFormError('ครบ 30 รายการแล้ว — เอาบางตัวออกก่อน'); return; }
+  const price = String(draft.price == null ? '' : draft.price).replace(/[฿,\s]/g, '');
+  if(!PROMO_SET_PRICE_RE.test(price)){ promoSetFormError('ราคาชุดต้องเป็นตัวเลข'); return; }
+  const ds = String(draft.dateStart || ''), de = String(draft.dateEnd || '');
+  if(!PROMO_SET_DATE_RE.test(ds) || !PROMO_SET_DATE_RE.test(de)){ promoSetFormError('วันที่ไม่ถูกต้อง'); return; }
+  if(ds && de && de < ds){ promoSetFormError('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม'); return; }
+  const id = draftId || ('cps_' + uid());
+  const prev = getPromoSet(id);
+  let by = String((currentUser && currentUser.name) || '').trim();
+  if(by.indexOf('@') >= 0) by = '';
+  const payload = { id, name, price, itemIds, dateStart: ds, dateEnd: de,
+    updatedAt: nowIso(), updatedBy: by.slice(0, 80), updatedByUid: String((currentUser && currentUser.uid) || '') };
+  view.cpsSaving = true;
+  const btn = document.getElementById('cps-save');
+  if(btn){ btn.disabled = true; btn.textContent = 'กำลังบันทึก…'; }
+  return db.collection('promoSets').doc(id).set(payload).then(() => {
+    view.cpsSaving = false;
+    if(view.cpsForm && (view.cpsForm.id || '') === (draftId || '')) view.cpsForm = null;
+    flashToast(`บันทึก "${name}" แล้ว · ${itemIds.length} รายการ`);
+    pushEditLog('ชุดโปรกลาง', '', '', prev
+      ? `แก้ "${name}" ราคา ${prev.price || '-'} → ${price || '-'} · ${itemIds.length} รายการ`
+      : `สร้าง "${name}" ราคา ${price || '-'} · ${itemIds.length} รายการ`);
+    saveState();
+    render();
+  }).catch(err => {
+    console.warn('savePromoSet', err);
+    view.cpsSaving = false;
+    flashToast('บันทึกชุดโปรไม่สำเร็จ');
+    if(view.cpsForm) view.cpsForm.err = 'บันทึกชุดโปรไม่สำเร็จ — ใบงานไม่กระทบ ลองกดบันทึกอีกครั้ง ถ้ายังไม่ได้ แจ้งเจ้าของ';
+    render();
+  });
+}
+function confirmDeletePromoSet(id){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  const s = getPromoSet(id);
+  if(!s) return;
+  uiConfirm(`ลบชุดโปรกลาง "${s.name}"?\n\nใบงานที่ใส่ชุดนี้ไปแล้วไม่ถูกแตะ (หัวชุดและรายการในชุดยังอยู่ ยอดเท่าเดิม)\nใบงานใหม่จะเลือกชุดนี้ไม่ได้อีก`,
+    () => deletePromoSet(id), 'ลบชุดโปรนี้', 'ไม่ลบ');
+}
+/* ลบ = .doc(id).delete() ตรง · ใบงานเดิมที่ใส่ชุดนี้ไม่ถูกแตะ (AC-S3) */
+function deletePromoSet(id){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  if(stockUiOffline() || !db){ flashToast(PROMO_SET_OFFLINE); return; }
+  if(typeof id !== 'string' || !PROMO_SET_ID_RE.test(id)) return;
+  const s = getPromoSet(id);
+  const name = s ? s.name : '';
+  return db.collection('promoSets').doc(id).delete().then(() => {
+    flashToast(`ลบ "${name}" แล้ว`);
+    if(view.cpsForm && view.cpsForm.id === id){ view.cpsForm = null; view.cpsSaving = false; }
+    pushEditLog('ชุดโปรกลาง', '', '', `ลบ "${name}"`);
+    saveState();
+    render();
+  }).catch(err => {
+    console.warn('deletePromoSet', err);
+    flashToast('ลบชุดโปรไม่สำเร็จ — ลองใหม่อีกครั้ง');
+  });
+}
+
+/* ---------- ซ่อมใบงานที่เปิดอยู่ (§7 · B7–B9 · U4) ----------
+   ขอบเขต: state.jobs ที่ status !== 'delivered' และไม่มี deletedAt · ทุกชุดโปรกลางในคราวเดียว
+   ต่อใบ: ทำบนสำเนา (JSON) ทีละชุด → ด่านเงิน (jobPartsTotal / jobDiscountAmount / jobGrandTotal ก่อน = หลัง)
+   ตอนยืนยัน: คิดใหม่จาก getJob(id) แล้วคัดลอกเฉพาะ promoId / promoParent / prePromo ลงใบจริง → saveState(true) ครั้งเดียว */
+function promoRepairInScope(job){ return !!job && job.status !== 'delivered' && !job.deletedAt; }
+function promoRepairMoney(job){ return [jobPartsTotal(job), jobDiscountAmount(job), jobGrandTotal(job)]; }
+function buildPromoRepairPlan(onlyIds){
+  const sets = promoSetRows();
+  const list = (onlyIds ? onlyIds.map(id => getJob(id)) : (state.jobs || [])).filter(promoRepairInScope);
+  const jobs = [], fails = [];
+  list.forEach(job => {
+    const copy = JSON.parse(JSON.stringify(job));
+    copy.partsNeeded = copy.partsNeeded || [];
+    const entries = [];
+    sets.forEach(set => {
+      const plan = planCentralPromoBind(copy, set);
+      if(!plan.head || !plan.changes) return;
+      entries.push({ set, plan });
+      applyCentralPromoBind(copy, set.id, plan);
+    });
+    if(!entries.length) return;
+    const before = promoRepairMoney(job), after = promoRepairMoney(copy);
+    if(JSON.stringify(before) !== JSON.stringify(after)){ fails.push({ job }); return; }
+    jobs.push({ job, copy, entries, before, after });
+  });
+  return { scanned: list.length, jobs, fails };
+}
+function promoRepairCounts(r){
+  let items = 0, flags = 0;
+  r.jobs.forEach(x => x.entries.forEach(en => {
+    items += (en.plan.headAlready ? 0 : 1) + en.plan.bind.length;
+    flags += en.plan.flags.length + en.plan.dupHeads.length;
+  }));
+  return { jobs: r.jobs.length, items, flags };
+}
+function promoRepairJobTitle(job){
+  const v = getVehicle(job.vehicleId);
+  return { plate: (v && v.plate) || '-', jobNumber: job.jobNumber || '-', status: statusOf(job.status).label };
+}
+function promoRepairBodyHtml(r){
+  const e = escapeHtml;
+  const c = promoRepairCounts(r);
+  const count = (n, lab) => `<div class="cc-count"><b>${e(n)}</b><span>${e(lab)}</span></div>`;
+  const line = (where, txt, flag) => `<div class="cc-line${flag ? ' flag' : ''}"><span class="cc-where">${e(where)}</span><span class="cc-text">${e(txt)}</span></div>`;
+  let h = `<div class="cc-report">`;
+  if(stockUiOffline()) h += `<div class="cc-note" style="margin:0 0 10px;">ออฟไลน์อยู่ — แก้ในเครื่องนี้ก่อน แล้วส่งขึ้นระบบเมื่อต่อเน็ต อย่าปิดแอพจนจุดซิงก์ขึ้นว่าบันทึกแล้ว</div>`;
+  h += `<p class="cc-lead"><b>ผูกชุดโปรกับใบงานที่เปิดอยู่</b><br><span class="muted">ยังไม่ได้แก้อะไร — ตรวจรายการก่อนกดยืนยัน ยอดเงินลูกค้าไม่เปลี่ยน</span></p>
+    <div class="cc-counts">${count(c.jobs, 'ใบงาน')}${count(c.items, 'รายการ')}${count(c.flags, 'ตรวจเอง')}</div>`;
+  if(r.jobs.length){
+    h += `<div class="cc-scroll" style="margin-top:10px;">`;
+    r.jobs.forEach(x => {
+      const t = promoRepairJobTitle(x.job);
+      h += `<h4 style="margin:10px 10px 4px;"><span class="mono">${e(t.plate)}</span> · ${e(t.jobNumber)} · ${e(t.status)}</h4>`;
+      x.entries.forEach(en => {
+        const p = en.plan;
+        h += line('ชุด', en.set.name);
+        const hp = parseLinePrice(p.head.price);
+        h += line('หัวชุด', p.headAlready ? 'ผูกไว้แล้ว' : (hp ? '฿' + fmtMoney(hp) : 'ไม่มีราคา') + ' (ราคาในใบ ไม่เปลี่ยน)');
+        if(p.bind.length){
+          const names = p.bind.map(jobPartLabel).join(', ');
+          h += line('ผูกเข้าชุด', names);
+          h += line('ลูกค้าจะเห็น', names + ' เป็น "อยู่ในรายการโปร" (รวมในชุด)');
+        }
+        p.dupHeads.forEach(d => h += line('ตรวจเอง', en.set.name + ' — หัวชุดซ้ำ บรรทัดที่ ' + (d.idx + 1), true));
+        p.flags.forEach(f => {
+          const txt = f.kind === 'priced' ? jobPartLabel(f.row) + ' — มีราคาแยก ฿' + fmtMoney(parseLinePrice(f.row.price))
+            : f.kind === 'variant' ? (f.row.partName || '') + ' (' + (f.row.variant || '') + ') — ชนิดไม่ตรงกับชุด'
+            : jobPartLabel(f.row) + ' — ซ้ำนอกชุด (ผูกบรรทัดแรกแล้ว)';
+          h += line('ตรวจเอง', txt, true);
+        });
+        if(p.missing.length) h += line('ไม่มีในใบ', p.missing.join(', ') + ' (ไม่เพิ่มให้)');
+      });
+      h += line('ยอดรวม', fmtMoney(x.before[2]) + ' → ' + fmtMoney(x.after[2]) + ' (เท่าเดิม)');
+    });
+    h += `</div>`;
+  }
+  r.fails.forEach(x => {
+    const t = promoRepairJobTitle(x.job);
+    h += `<div class="cc-err" style="margin-top:8px;">${e(t.plate + ' · ' + t.jobNumber + ' — ยอดเงินจะเปลี่ยน ไม่แก้ใบนี้')}</div>`;
+  });
+  h += `<div class="cc-note">ใบที่ส่งรถแล้วและใบในถังขยะไม่ถูกแตะ · ตรวจเฉพาะใบที่โหลดอยู่ (600 ใบล่าสุด)</div></div>`;
+  return h;
+}
+function openPromoSetRepair(){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  const r = buildPromoRepairPlan(null);
+  if(!r.jobs.length && !r.fails.length){
+    uiModal({ message: `ไม่พบใบงานที่ต้องผูก\n\nตรวจ ${r.scanned} ใบที่ยังไม่ส่งรถ — ผูกครบแล้ว หรือไม่มีบรรทัดชื่อชุดโปร`,
+      okLabel: 'รับทราบ', cancelLabel: 'ปิด', onOk: () => {} });
+    return;
+  }
+  const c = promoRepairCounts(r);
+  const ids = r.jobs.map(x => x.job.id);
+  uiModal({
+    message: `ผูกชุดโปรกับใบงานที่เปิดอยู่\n${c.jobs} ใบ · ${c.items} รายการ · ตรวจเอง ${c.flags}`,
+    bodyHtml: promoRepairBodyHtml(r),
+    wide: true,
+    okLabel: `ผูกเข้าชุด ${c.jobs} ใบ`,
+    cancelLabel: 'ยังไม่ทำ',
+    onOk: () => applyPromoSetRepair(ids)
+  });
+}
+function applyPromoSetRepair(ids){
+  if(!canManageCatalog()){ flashToast(PROMO_SET_NOT_ADMIN); return; }
+  ids = ids || [];
+  if(!ids.length) return;
+  // คิดแผนใหม่จากใบปัจจุบัน (snapshot อาจแทนวัตถุใบงานไปแล้วระหว่างดูตัวอย่าง · บทเรียน v4.10.1 R3)
+  const r = buildPromoRepairPlan(ids);
+  let n = 0, m = 0;
+  r.jobs.forEach(x => {
+    const real = getJob(x.job.id);
+    if(!real || !promoRepairInScope(real)) return;
+    const P = real.partsNeeded || [], C = x.copy.partsNeeded || [];
+    if(P.length !== C.length) return;
+    P.forEach((row, i) => {
+      ['promoId', 'promoParent', 'prePromo'].forEach(k => {
+        if(C[i][k] !== undefined && JSON.stringify(C[i][k]) !== JSON.stringify(row[k])) row[k] = JSON.parse(JSON.stringify(C[i][k]));
+      });
+    });
+    let items = 0;
+    const parts = x.entries.map(en => {
+      const p = en.plan;
+      items += (p.headAlready ? 0 : 1) + p.bind.length;
+      const priced = p.flags.filter(f => f.kind === 'priced').length;
+      const other = p.flags.length - priced + p.dupHeads.length;
+      return `ผูก "${en.set.name}" ${p.headAlready ? '' : 'หัวชุด + '}${p.bind.length} รายการ` +
+        (priced ? ` · ข้าม ${priced} (มีราคาแยก)` : '') + (other ? ` · ตรวจเอง ${other}` : '');
+    });
+    const t = promoRepairJobTitle(real);
+    pushEditLog('ผูกชุดโปร', real.jobNumber || '', t.plate === '-' ? '' : t.plate, parts.join(' / '));
+    n++; m += items;
+  });
+  const skipped = ids.length - n;
+  if(n) saveState(true);
+  render();
+  if(skipped > 0){
+    uiModal({ message: `ผูกแล้ว ${n} ใบ · ข้าม ${skipped} ใบเพราะใบเปลี่ยนไประหว่างตรวจ\n\nกด "ตรวจใบงานที่เปิดอยู่" อีกครั้งเพื่อดูใบที่เหลือ`,
+      okLabel: 'รับทราบ', cancelLabel: 'ปิด', onOk: () => {} });
+    return;
+  }
+  flashToast(stockUiOffline() ? `ผูกชุดโปรแล้ว ${n} ใบ · รอส่งขึ้นระบบเมื่อต่อเน็ต` : `ผูกชุดโปรแล้ว ${n} ใบ · ${m} รายการ`);
 }
 
 function addUnitOptionPrompt(){
@@ -31152,12 +31985,20 @@ function promoNameSet(){
     const k = mmNorm(pr.name);
     if(k) set[k] = true;
   }));
+  // v6.1.3 — ชื่อชุดโปรกลางก็ไม่ถูกเรียนเป็นอะไหล่ (§6.3) · ตัวฟังล้างแคชนี้เมื่อชุดเปลี่ยน
+  promoSetRows().forEach(pr => {
+    const k = mmNorm(pr.name);
+    if(k) set[k] = true;
+  });
   __promoNameCache = set;
   return set;
 }
 function isPromoNamedRow(row){
   const k = mmNorm(row && row.partName);
-  return !!(k && promoNameSet()[k]);
+  if(k && promoNameSet()[k]) return true;
+  // v6.1.3 S7 — ชุดโปรกลางเทียบด้วย partNameKey ด้วย ("ชุดโปร ช่วงล่าง" = "ชุดโปรช่วงล่าง") · ไม่แตะกติกาโปรรุ่นรถ
+  const pk = partNameKey(row && row.partName);
+  return !!(pk && promoSetNameKeys()[pk]);
 }
 
 function backfillRowUsable(row){
