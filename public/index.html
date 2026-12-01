@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.3";
+  const APP_VERSION = "6.1.4";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3533,6 +3533,11 @@
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / board payload keys
               ต้อง publish firestore.rules ใน Console ก่อนกด publish.cmd
               เทสต์: tests/central-promo-sets.guard.js
+     v6.1.4 — สาขาสมุทรปราการเปลี่ยนชื่อเป็นพัทยา · รหัสเลขงาน SP → PT (2026-12-02 · คำสั่งเจ้าของ)
+              1. BRANCH_DIRECTORY: samutprakan → name พัทยา, code PT · id/ที่อยู่/โทรคงเดิม
+              2. ชื่อบนจอและเลขงานจริงอ่านจากเอกสาร branches/samutprakan (activeBranchDoc / ทะเบียน) — ต้องแก้ name/code ในเอกสารนั้นแยก
+                 เลขงานเก่า SPyymmdd-nnn คงเดิม ไม่แปลง · เครื่องที่เปิดค้างใช้รหัสเดิมจนกว่าจะเข้าระบบใหม่ (activeBranchDoc อ่านครั้งเดียวตอนล็อกอิน)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / firestore.rules
               -->
 
 
@@ -14451,11 +14456,13 @@ function afterSyncStarted(uid){
 const BRANCH_ROOT_ENTRY = { id: 'donmueang', name: 'ดอนเมือง', code: 'PG' };
 /* ทะเบียน 6 สาขาใหม่ตาม docs/specs/multi-branch.branches.md (ดอนเมืองอยู่ root ไม่มีเอกสาร จึงไม่อยู่ในรายการนี้)
    createBranchDoc ใช้เป็นค่าตั้งต้นของ branches/{id} · ไม่มีอีเมล ไม่มีข้อมูลบัญชีใด ๆ
-   สมุทรสาครใช้เบอร์เดียวกับดอนเมืองตามที่ได้รับ (รอเจ้าของยืนยัน) */
+   สมุทรสาครใช้เบอร์เดียวกับดอนเมืองตามที่ได้รับ (รอเจ้าของยืนยัน)
+   v6.1.4 — id 'samutprakan' คงเดิม (เป็น path ใน Firestore) แต่ชื่อเปลี่ยนเป็น พัทยา รหัสเลขงาน PT (เดิม สมุทรปราการ / SP)
+   ที่อยู่/โทรยังเป็นของเดิมตามคำสั่งเจ้าของ · ค่านี้เป็นแค่ค่าตั้งต้นตอนสร้าง — เอกสาร branches/samutprakan ที่มีแล้วต้องแก้แยก */
 const BRANCH_DIRECTORY = [
   { id: 'wongwianyai',   name: 'วงเวียนใหญ่',   code: 'WY', address: '3 ซ.อิสรภาพ 12 คลองสาน', phone: '064-158-3888' },
   { id: 'prachauthit72', name: 'ประชาอุทิศ 72', code: 'PU', address: 'แขวงทุ่งครุ กรุงเทพฯ 10140', phone: '099-249-3499' },
-  { id: 'samutprakan',   name: 'สมุทรปราการ',   code: 'SP', address: '862 ม.4 ซ.แพรกษา 12 ถ.พุทธรักษา 10280', phone: '093-824-5551' },
+  { id: 'samutprakan',   name: 'พัทยา',         code: 'PT', address: '862 ม.4 ซ.แพรกษา 12 ถ.พุทธรักษา 10280', phone: '093-824-5551' },
   { id: 'samutsakhon',   name: 'สมุทรสาคร',     code: 'SK', address: '45/6 หมู่ 4 ต.นาดี อ.เมือง 74000', phone: '085-118-9987' },
   { id: 'ayutthaya',     name: 'อยุธยา',        code: 'AY', address: 'ต.บ้านกรด อ.บางปะอิน 13160', phone: '082-623-9898' },
   { id: 'chiangmai',     name: 'เชียงใหม่',      code: 'CM', address: '311 ต.สันพระเนตร อ.สันทราย 50210 (เปิด 09:00–18:00)', phone: '082-929-2957' }
