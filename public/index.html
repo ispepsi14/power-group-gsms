@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.4";
+  const APP_VERSION = "6.1.5";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3538,6 +3538,28 @@
               2. ชื่อบนจอและเลขงานจริงอ่านจากเอกสาร branches/samutprakan (activeBranchDoc / ทะเบียน) — ต้องแก้ name/code ในเอกสารนั้นแยก
                  เลขงานเก่า SPyymmdd-nnn คงเดิม ไม่แปลง · เครื่องที่เปิดค้างใช้รหัสเดิมจนกว่าจะเข้าระบบใหม่ (activeBranchDoc อ่านครั้งเดียวตอนล็อกอิน)
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / firestore.rules
+     v6.1.5 — เลขคิวออกตอนกด "รับรถ" ไม่ใช่ตอนเปิดฟอร์ม (2026-12-05) · งาน queue-on-save
+              ต้นเหตุ: จองเลขตอนเปิดหน้ารับรถ (ensureQueueReserved) → ฟอร์มที่ทิ้ง/เปิดค้าง = รู · สองเครื่องเปิดค้าง
+              เครื่องที่ได้เลขหลังกดบันทึกก่อน = คิวสลับ · พิมพ์เลขเองได้ทุกเมื่อ = คิว "00" (ข้อมูลจริง 25 พ.ย.–5 ธ.ค.)
+              1. submitCheckin: ตรวจฟอร์ม (+ชื่อลูกค้าใหม่) ก่อน → ธงกันซ้ำ ciIssuing/ciIssueToken (synchronous) →
+                 reserveQueueNo ห่อ Promise.resolve().then + หมดเวลา 10 วิ → ได้เลขแล้วค่อย createCheckinJob (ลูกค้า/รถ/ไมล์/ใบงาน
+                 ก้อนเดียว · queueNo String(n) · saveState(true)) · ล้ม = ไม่แตะ state ไม่สร้างใบ เก็บร่าง · ผลมาช้าไม่สร้างใบ
+                 ใบงานไม่เขียนใน transaction (ผ่าน flushState/shadow ตามเดิม) · ออกจากหน้า/ล้างฟอร์มระหว่างรอ = ยกเลิกผล
+              2. M2 reserveQueueNo: n ไม่ใช่จำนวนเต็ม/ติดลบ = 0 (ใช้พื้น maxQueueNoToday) · n > 999 หรือเลขที่ได้ > 999 = ไม่ออก
+                 ("ตัวนับคิวผิดปกติ — แจ้งแอดมิน") · M4 bumpQueueCounterTo เพดาน 999 (bumpQueueCounterTx = ตัวไม่กลืน error)
+              3. หน้ารับรถ: ช่องคิวเป็นกล่องขอบประ "ได้เลขตอนกดรับรถ" (ตัด input/แก้เอง/ล็อกไว้แล้ว/คำเตือนคิวซ้ำ) ·
+                 แถบล่างไม่มี "· คิว N" · checkinErrors ไม่มีด่านคิว · ปุ่ม "กำลังออกเลขคิว..." (is-busy) / "ลองใหม่" + กล่องเตือน
+                 เน็ต/สิทธิ์/ตัวนับผิดปกติ (ไม่โชว์รหัส error) · ล้มครั้งที่ 2 (ไม่ใช่สิทธิ์) เผย "ใส่เลขคิวเอง" (QUEUE_MANUAL_FALLBACK)
+                 ตรวจ ^[1-9]\d{0,2}$ + ซ้ำวันนี้ ตอนพิมพ์และตอนบันทึก · > คิวล่าสุด+20 ถามยืนยัน · บันทึกแล้วดันตัวนับ ล้ม = จดค้าง
+                 localStorage (branchKey gsms-queue-bump-pending) ลองใหม่ตอน online / ออกเลขสำเร็จครั้งถัดไป
+              4. หน้าใบงานใหม่: แบนเนอร์ "รับรถแล้ว · บอกลูกค้า" เลขคิวตัวใหญ่ + เลขใบงาน (+ป้าย ใส่เอง) no-print ·
+                 ธงใน view เท่านั้น หายเมื่อกดปิด/ออกจากหน้า · toast "รับรถแล้ว · คิว N"
+              5. ร่าง: ไม่เก็บ ci_queueNo/ci_queueDay · ร่างรุ่นเก่าที่มีเลข = ทิ้งเลข ไม่เรียก releaseQueueNo (decisions.md)
+                 เขียนร่างไม่มีเลขทับทันที + แจ้งบนฟอร์มครั้งเดียว · ล้างฟอร์ม/ออก "ไม่บันทึก" ไม่แตะตัวนับ
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / firestore.rules / รูปร่างตัวนับ {day,n,at,atServer}
+              ใบงานเก่าไม่ถูกเรียงเลขใหม่ · ช่วงที่เครื่องอื่นยังเป็นรุ่นเก่า เครื่องนั้นยังจองตอนเปิดฟอร์ม
+              เทสต์: tests/queue-on-save.guard.js (66/66) · ปรับ qguard Q1/Q2, kguard K6-P1, fguard F8, customer-name-prefix B,
+                     job-revert case4 ให้ตรงพฤติกรรมใหม่ (ตัดสินโดยเจ้าของ)
               -->
 
 
@@ -5211,23 +5233,79 @@
     padding:10px 12px; margin-top:14px;
     box-shadow:0 -2px 14px rgba(34,40,49,.10);
   }
-  /* ช่องคิวที่ถูกล็อก — ให้ดูเป็น "เลขที่ระบบออกให้" ไม่ใช่ช่องว่างที่รอให้พิมพ์
-     เพราะสิ่งที่พังคือคนพิมพ์เลขเดากันเอง หน้าตาจึงต้องบอกว่าอย่าไปยุ่ง */
-  .q-lock-tag{
-    font-size:10px; font-weight:700; letter-spacing:.03em; margin-left:6px;
-    background:var(--ok-bg, #E6F2EC); color:var(--ok, #16714A);
-    border-radius:100px; padding:1px 7px; vertical-align:middle;
+  /* v6.1.5 queue-on-save — เลขคิวออกตอนกด "รับรถ" (spec docs/specs/queue-on-save.md ## UX/UI)
+     สีจากตัวแปรเดิมเท่านั้น (ไม่ใช้ --ok/--ok-bg/--hazard-bg: ไม่ได้ประกาศใน :root โหมดมืดไม่เปลี่ยน)
+     U1 ช่องคิวก่อนบันทึก: ขอบ "ประ" = ระบบจะเติมให้ ไม่ใช่ช่องรอพิมพ์ · ไม่ตั้ง height ตายตัว กันสระไทยโดนตัด */
+  .q-pending{
+    display:flex; align-items:center; gap:8px; min-height:46px; box-sizing:border-box;
+    border:1.5px dashed var(--border); border-radius:var(--radius); background:var(--surface);
+    padding:8px 12px; color:var(--text-2); font-size:13px; font-weight:500; line-height:1.45;
   }
-  .q-lock-box{
-    border:1.5px solid var(--border); border-radius:var(--radius); background:var(--surface);
-    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:22px; font-weight:800;
-    text-align:center; padding:9px 10px; letter-spacing:.02em;
+  .q-pending svg{flex-shrink:0;}
+  /* U6 แจ้งร่างรุ่นเก่าที่เลขคิวถูกทิ้ง */
+  .q-old-note{
+    display:flex; align-items:center; gap:8px; margin-top:10px;
+    background:var(--surface); border-left:3px solid var(--hazard); border-radius:8px;
+    color:var(--text); font-size:12.5px; line-height:1.55; padding:4px 4px 4px 12px;
   }
-  .q-lock-box.q-lock-wait{ font-size:13px; font-weight:500; color:var(--text-2); letter-spacing:0; }
-  .q-lock-edit{
-    display:block; margin:5px auto 0; background:none; border:0; cursor:pointer;
-    color:var(--text-2); font-size:11.5px; text-decoration:underline; font-family:inherit;
+  .q-old-note > span{flex:1; min-width:0;}
+  .q-old-x{
+    flex-shrink:0; width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center;
+    background:none; border:0; border-radius:8px; color:var(--text-2); cursor:pointer;
   }
+  /* U2 กำลังออกเลข: ไม่ใช้หน้าตา .btn:disabled (opacity .4 ดูเหมือนปุ่มเสีย คนจะกดซ้ำ) */
+  /* ขั้น 5 รอบ 1 — กว้างคงที่ทุกสถานะ (รับรถ / กำลังออกเลขคิว... / ลองใหม่) ทุกขนาดจอ ปุ่มไม่ขยับใต้นิ้ว
+     (min-width 170 เดิมไม่พอ: ข้อความรอกว้าง 183px @390 / 195px @820+) */
+  .ci-submit-bar .ci-submit-btn{width:208px; min-width:208px; max-width:208px; justify-content:center; white-space:nowrap; box-sizing:border-box;}
+
+  .btn.is-busy:disabled{opacity:.85; cursor:progress;}
+  .ci-sum-wait{color:var(--text-2); font-weight:600;}
+  /* ข้อความรอต้องตัดบรรทัด ไม่ใช่ ... (มือถือ 390 เคยถูกตัดเป็น ellipsis) */
+  .ci-sum.is-wait{white-space:normal; overflow:visible; text-overflow:clip; line-height:1.35;}
+
+  /* U4 กล่องเตือนออกเลขไม่ได้ (เหนือปุ่ม ในแถบ sticky) + U5 ใส่เลขคิวเอง */
+  .ci-submit-bar.has-alert{flex-wrap:wrap;}
+  .ci-issue-alert{
+    flex:1 1 100%; order:-1; background:var(--red-bg); color:var(--red-ink, var(--red));
+    border-radius:8px; padding:9px 12px; font-size:13px; line-height:1.55;
+  }
+  .ci-alert-msg{display:flex; align-items:flex-start; gap:8px;}
+  .ci-alert-msg svg{flex-shrink:0; margin-top:3px;}
+  .ci-alert-l1{font-weight:700;}
+  .ci-alert-l2{font-size:12.5px;}
+  .ci-alert-manual{
+    display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px;
+    border-top:1px solid currentColor; margin-top:8px; padding-top:8px;
+  }
+  .ci-alert-manual.is-open{display:block;}
+  .ci-tap{min-height:44px;}
+  .ci-manual-head{font-weight:700; margin-bottom:6px;}
+  .ci-manual-row{display:flex; align-items:center; flex-wrap:wrap; gap:8px;}
+  /* ต้องเฉพาะเจาะจงกว่า input[type=text] ของทั้งแอพ (0,1,1 · width:100%) ไม่งั้นช่องยืดเต็มแถว */
+  .ci-manual-row input.ci-manual-q[type=text]{
+    flex:0 0 90px; width:90px; min-width:0; min-height:44px; box-sizing:border-box; text-align:center; padding:8px 6px;
+    font-family:var(--font-mono); font-size:22px; font-weight:700;
+  }
+  .ci-manual-err{color:var(--red-ink, var(--red)); font-size:12.5px; font-weight:600; margin-top:4px; min-height:1em;}
+  .ci-manual-err:empty{display:none;}
+  .ci-manual-warn{font-size:12px; margin-top:4px; color:var(--text);}
+  /* U3 แบนเนอร์เลขคิวบนหัวหน้าใบงานใหม่ — แถบซ้าย hazard (ไม่ใช้แดง = สีเตือนในแอปนี้) */
+  .qi-banner{
+    display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; margin:0 0 14px;
+    background:var(--card-bg); border:1px solid var(--border); border-left:6px solid var(--hazard);
+    border-radius:var(--radius); padding:12px 14px; color:var(--text);
+  }
+  .qi-main{flex:1 1 220px; min-width:0;}
+  .qi-lab{font-size:13px; color:var(--text-2); font-weight:600;}
+  .qi-qrow{display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px;}
+  .qi-k{font-size:14px; color:var(--text-2); font-weight:600;}
+  .qi-num{font-family:var(--font-mono); font-size:56px; font-weight:800; line-height:1.05; min-width:3ch; color:var(--text);}
+  .qi-manual{font-size:12px; font-weight:600; border:1px solid var(--border); color:var(--text-2); border-radius:999px; padding:1px 8px;}
+  .qi-job{font-family:var(--font-mono); font-size:14px; color:var(--text-2);}
+  .qi-btns{display:flex; align-items:center; gap:8px;}
+  .qi-btns .btn{min-height:44px; min-width:44px;}
+  @media (min-width:701px){ .qi-num{font-size:64px;} }
+  @media (max-width:700px){ .qi-print{display:none;} .qi-btns{align-self:flex-start;} }
   .q-warn{
     background:var(--red-bg); color:var(--red-ink, var(--red)); border-radius:8px;
     padding:9px 12px; font-size:12.5px; margin-top:10px; line-height:1.55;
@@ -12436,8 +12514,12 @@ var view = {
   ci_plateQuery:'', ci_matchedVehicleId:null, ci_editMatch:false,
   ci_newModelKey:'', ci_newBrand:'', ci_newModel:'', ci_newYear:'', ci_newColor:'', ci_newProvince:'',
   ci_newCustomerName:'', ci_newCustomerPhone:'',
-  ci_queueNo:'', ci_queueLocked:false, ci_queueBusy:false, ci_queueErr:'',
-  ci_queueDay:'', ci_queueStale:false,   // v4.6.8 K6-P1 — วันที่ของเลขคิวในร่าง (เครื่องนี้เท่านั้น)
+  /* v6.1.5 queue-on-save — เลขคิวออกตอนกด "รับรถ" เท่านั้น ฟอร์มจึงไม่ถือเลขอีกต่อไป
+     ci_issueFail  = ออกเลขล้ม { kind:'net'|'perm'|'counter', count } (ล้างเมื่อสำเร็จ/ล้างฟอร์ม)
+     ci_manualOpen / ci_manualQ = ทางหนี "ใส่เลขคิวเอง" (เผยหลังล้มครั้งที่ 2 ที่ไม่ใช่เรื่องสิทธิ์)
+     ci_oldQueueNote = แจ้งครั้งเดียวว่าเลขในร่างรุ่นเก่าถูกทิ้ง · ci_justIssued = แบนเนอร์บนหน้าใบงานใหม่
+     ทั้งหมดอยู่ใน view เท่านั้น ไม่ขึ้น state / Firestore */
+  ci_issueFail:null, ci_manualOpen:false, ci_manualQ:'', ci_oldQueueNote:null, ci_justIssued:null,
   ci_mileage:'', ci_checked:[], ci_customComplaints:[], ci_customInput:'', ci_photos:[], ci_selectedParts:[],
   coverMigrating:false, coverMigrateDone:0,
   modelId:null, modelTab:'parts', selectMode:false, selectedModelIds:[], modelSearch:'', modelBrandFilter:'all', modelServiceFilter:'all', promoFilter:'all',
@@ -12454,7 +12536,6 @@ var view = {
   jobPhotos:null, jobPhotosFor:null,
   dayFilter:null,  // set to today on first render; 'all' shows every day
   dayFilterPinned:false,  // v4.3.4 Q3 — true = คนเลือกวันเอง ห้ามเลื่อนตามเที่ยงคืน
-  ci_queueClash:null,     // v4.3.4 Q2 — jobNumber ของคันที่ถือเลขคิวนี้อยู่แล้ววันนี้
   ci_docTone:null,        // v4.3.7 — null = ยังไม่เลือกเอง ใช้ของที่ระบบเสนอ
   ci_partsOpen:false, ci_showErrors:false,
   modelEditOpen:false,
@@ -18208,15 +18289,22 @@ function goTab(tab){
   // Entering check-in no longer wipes the form — an unfinished one is restored instead.
   if(tab === 'checkin'){
     loadCheckinDraft();
-    // จองเลขคิวทันทีที่เปิดหน้า ไม่ใช่ตอนกดบันทึก — ช่วงที่คิวชนกันคือช่วงที่กำลังกรอก
-    ensureQueueReserved();
+    /* v6.1.5 queue-on-save — ไม่จองเลขตอนเปิดหน้าอีกแล้ว (ของเดิม ensureQueueReserved)
+       จองตอนเปิด = ฟอร์มที่ทิ้ง/เปิดค้างกลายเป็นรู และเครื่องที่ได้เลขหลังกดบันทึกก่อน = คิวสลับ
+       เลขออกใน submitCheckin() ตอนกด "รับรถ" เท่านั้น */
+  } else {
+    // ออกจากหน้ารับรถ: แจ้งเรื่องร่างเก่าหายไป และผลออกเลขที่ยังค้างอยู่ต้องไม่สร้างใบงานตามหลัง
+    view.ci_oldQueueNote = null;
+    cancelCheckinIssue();
   }
+  if(tab !== 'detail') view.ci_justIssued = null;
   render();
   if(tab === 'users') loadUsersList();
   if(tab === 'linegroups') loadLineGroups();   // v4.6.7 — loadLineGroups เช็ก isAdmin เอง
 }
 function openJob(id){
   clearJobShare();   // v4.6.5 — ห้ามส่งของที่เตรียมจากใบเก่าในหน้าใบใหม่
+  view.ci_justIssued = null;   // v6.1.5 — แบนเนอร์เลขคิวอยู่จนกว่าจะออกจากหน้า (submitCheckin ตั้งใหม่หลัง openJob)
   view.jobId = id; view.tab = 'detail'; view.je_editing = false; view.je_jobId = null;
   view.line_queueNo=''; view.line_priceNote=''; view.line_prevDate=null; view.line_prevWork=null;
   // v4.3.8 — การกดเปิดใบคือเจตนาของคน ไม่ใช่รอบวาดอัตโนมัติ จึงให้ลองดึงประวัติใหม่ได้
@@ -18225,7 +18313,7 @@ function openJob(id){
   render();
   loadJobPhotos(id);
 }
-function backToList(){ clearJobShare(); view.jobId = null; view.tab = 'joblist'; view.je_editing = false; view.je_jobId = null; render(); }
+function backToList(){ clearJobShare(); view.ci_justIssued = null; view.jobId = null; view.tab = 'joblist'; view.je_editing = false; view.je_jobId = null; render(); }
 
 /* ---------------- Job list / search ---------------- */
 function onSearchInput(value){
@@ -18752,7 +18840,7 @@ function jobEtaChipHtml(job){
 }
 
 /* ===========================================================================
-   เลขคิว — ออกจากส่วนกลาง ล็อกทันทีที่เปิดหน้ารับรถ
+   เลขคิว — ออกจากส่วนกลาง (v6.1.5: ออกตอนกด "รับรถ" ไม่ใช่ตอนเปิดหน้า)
 
    ปัญหาเดิม: ช่อง "คิวที่" เป็นช่องให้พิมพ์เปล่า ๆ พนักงานมองกระดานแล้วเดาเลขถัดไป
    เอาเอง พอเปิดพร้อมกันห้าหกเครื่อง ทุกเครื่องเห็นเลขสุดท้ายเลขเดียวกัน จึงพิมพ์
@@ -18762,8 +18850,8 @@ function jobEtaChipHtml(job){
    ของ Firestore ซึ่งถ้ามีเครื่องอื่นแทรกกลางคัน มันจะรันใหม่ให้เองจนกว่าจะได้ค่าที่
    สอดคล้อง — เลขซ้ำจึงเป็นไปไม่ได้เชิงโครงสร้าง ไม่ใช่แค่ "โอกาสน้อย"
 
-   เลขจะถูกจองทันทีที่เปิดหน้ารับรถ ไม่ใช่ตอนกดบันทึก เพราะช่วงที่คิวชนกันจริง ๆ
-   คือช่วงที่คนกำลังกรอกอยู่ ไม่ใช่วินาทีที่กดบันทึก
+   เดิม (v4.3.x–6.1.4) จองเลขทันทีที่เปิดหน้ารับรถ — ทำให้เกิดรู (ฟอร์มที่ทิ้ง) และคิวสลับ
+   (เครื่องที่ได้เลขหลังกดบันทึกก่อน) · v6.1.5 ย้ายไปออกตอนกดบันทึก ลำดับคิว = ลำดับบันทึก
    =========================================================================== */
 
 // รีเซ็ตเที่ยงคืนตามเวลาเครื่อง (dayKey ใช้เวลาท้องถิ่น) — เที่ยงคืนของอู่คือเที่ยงคืนไทย
@@ -18778,8 +18866,12 @@ function maxQueueNoToday(){
   (state.jobs || []).forEach(j => {
     if(!j || j.deletedAt) return;
     if(dayKey(new Date(j.createdAt)) !== queueDayKey()) return;
-    const n = parseInt(j.queueNo, 10);
-    if(isFinite(n) && n > max) max = n;
+    /* v6.1.5 (ขั้น 5 รอบ 1 · security) — นับเฉพาะคิวรูปแบบ 1–999 ไม่มีศูนย์นำ
+       ใบวันนี้ที่มีคิวผิดรูป ("1500", "9x", "00") เคยดันพื้นเกิน 999 → ออกเลขอัตโนมัติล้มทั้งวัน */
+    const q = String(j.queueNo == null ? '' : j.queueNo).trim();
+    if(!/^[1-9]\d{0,2}$/.test(q)) return;
+    const n = parseInt(q, 10);
+    if(n > max) max = n;
   });
   return max;
 }
@@ -18859,10 +18951,19 @@ function reserveQueueNo(){
     tx.get(ref).then(snap => {
       const d = (snap.exists && snap.data()) || {};
       const useDay = queueDayForCounter(d, day);
-      const base = (d.day === useDay) ? (Number(d.n) || 0) : 0;   // คนละวันจริง = เริ่มนับหนึ่งใหม่
+      /* v6.1.5 M2 — ด่าน sanity ของค่าที่อ่านจากตัวนับ (กฎ Firestore ไม่ตรวจชนิด/ช่วง)
+         ไม่ใช่จำนวนเต็ม / ติดลบ / อ่านไม่ออก = ถือเป็น 0 แล้วให้พื้น maxQueueNoToday ตัดสิน
+         เกิน 999 = ไม่ออกเลข (ล้มด้วย code 'queue-counter-invalid') แทนการออก 1000, 1001 … เงียบ ๆ ทั้งวัน */
+      let base = 0;   // คนละวันจริง = เริ่มนับหนึ่งใหม่
+      if(d.day === useDay){
+        const raw = Number(d.n);
+        if(isFinite(raw) && raw > QUEUE_NO_MAX) throw queueCounterInvalidErr();
+        base = (Number.isInteger(raw) && raw >= 0) ? raw : 0;
+      }
       // พื้นจากใบงานในเครื่องใช้ได้เฉพาะตอนที่วันตรงกัน ไม่งั้นมันเป็นของคนละวัน
       const floor = (useDay === day) ? seed : 0;
       const next = Math.max(base, floor) + 1;
+      if(!(Number.isInteger(next) && next >= 1 && next <= QUEUE_NO_MAX)) throw queueCounterInvalidErr();
       const payload = { day: useDay, n: next, at: nowIso() };
       const st = serverStamp();
       if(st) payload.atServer = st;
@@ -18873,7 +18974,8 @@ function reserveQueueNo(){
 }
 
 /* คืนเลขเมื่อพนักงานทิ้งฟอร์ม คืนได้เฉพาะเลขล่าสุดเท่านั้น — ถ้ามีคนจองต่อไปแล้ว
-   ต้องปล่อยให้เป็นรูโหว่ ดีกว่าไปลดตัวนับจนไปชนเลขที่เครื่องอื่นถืออยู่ */
+   ต้องปล่อยให้เป็นรูโหว่ ดีกว่าไปลดตัวนับจนไปชนเลขที่เครื่องอื่นถืออยู่
+   v6.1.5 queue-on-save — ไม่มีผู้เรียกในแอปแล้ว (ฟอร์มไม่จองเลข · ร่างรุ่นเก่าทิ้งเลขโดยไม่คืน ตาม decisions.md) */
 function releaseQueueNo(no){
   const n = parseInt(no, 10);
   if(!db || !isFinite(n)) return Promise.resolve();
@@ -18891,47 +18993,140 @@ function releaseQueueNo(no){
   ).catch(() => {});
 }
 
-/* เรียกตอนเข้าหน้ารับรถ ปลอดภัยต่อการเรียกซ้ำ: ถ้ามีเลขอยู่แล้ว (ร่างค้างไว้ หรือ
-   จองไปแล้ว) หรือกำลังจองอยู่ จะไม่ยิงซ้ำ */
-function ensureQueueReserved(){
-  if((view.ci_queueNo || '').toString().trim()) return;
-  if(view.ci_queueBusy) return;
-  view.ci_queueBusy = true;
-  view.ci_queueErr = '';
-  reserveQueueNo()
-    .then(n => {
-      view.ci_queueBusy = false;
-      view.ci_queueNo = String(n);
-      view.ci_queueDay = queueDayKey();   // v4.6.8 K6-P1
-      view.ci_queueLocked = true;
-      saveCheckinDraft();
-      if(view.ci_queueStale){
-        view.ci_queueStale = false;
-        flashToast('ร่างค้างจากวันก่อน — ออกเลขคิวใหม่ให้แล้ว: คิว ' + n);
-      }
-      safeRender();
-    })
-    .catch(err => {
-      // ออกเลขอัตโนมัติไม่ได้ต้องไม่ทำให้ "รับรถ" ใช้งานไม่ได้ — ถอยไปให้กรอกมือ
-      // เหมือนเดิม แล้วบอกตรง ๆ ว่าทำไม
-      view.ci_queueBusy = false;
-      view.ci_queueLocked = false;
-      if(view.ci_queueStale){
-        view.ci_queueStale = false;
-        flashToast('ร่างค้างจากวันก่อน — ล้างเลขคิวเก่าแล้ว กด "ออกเลขคิวใหม่"');
-      }
-      const code = String((err && (err.code || err.message)) || '');
-      view.ci_queueErr = code.indexOf('permission-denied') >= 0
-        ? 'ออกเลขคิวอัตโนมัติไม่ได้ — บัญชีนี้ไม่มีสิทธิ์เขียนตั้งค่า (กรอกเลขเองไปก่อนได้)'
-        : 'ออกเลขคิวอัตโนมัติไม่ได้ (' + (code || 'ไม่ทราบสาเหตุ') + ') — กรอกเลขเองไปก่อนได้';
-      safeRender();
-    });
+/* ===========================================================================
+   v6.1.5 queue-on-save — ออกเลขคิวตอนกด "รับรถ" ไม่ใช่ตอนเปิดฟอร์ม
+   ของเดิม (ensureQueueReserved) จองเลขทันทีที่เปิดหน้ารับรถ: ฟอร์มที่ทิ้ง/เปิดค้าง = รู
+   และสองเครื่องที่เปิดค้างพร้อมกัน เครื่องที่ได้เลขหลังกดบันทึกก่อน = คิวสลับ (ข้อมูลจริง
+   25 พ.ย.–5 ธ.ค. 2026 คิวกระโดด/สลับเกือบทุกวัน ทั้งที่เลขใบงานซึ่งคิดตอนบันทึกเรียงไม่มีรู)
+   ตอนนี้: ตรวจฟอร์ม → ตั้งธงกันซ้ำ (synchronous) → transaction ตัวนับ (หมดเวลา 10 วิ)
+   → ได้เลขแล้วค่อยแตะ state (ลูกค้า/รถ/ไมล์/ใบงาน) ในก้อนเดียว → saveState(true)
+   ใบงานไม่ถูกเขียนใน transaction (ต้องผ่าน flushState/shadow/mergeSnapshotRows ตามเดิม)
+   =========================================================================== */
+var QUEUE_NO_MAX = 999;                 // M2/M4 — เลขคิวเป็นจำนวนเต็ม 1–999
+var QUEUE_ISSUE_TIMEOUT_MS = 10000;     // R2 — transaction ไม่อ่าน cache; Wi-Fi ที่ไม่มีเน็ตค้างได้เป็นนาที
+// U5 — ทางหนี "ใส่เลขคิวเอง" เปิด/ปิดที่ค่าคงที่นี้ที่เดียว (ไม่ใช่ปุ่มตั้งค่าใน config/main)
+var QUEUE_MANUAL_FALLBACK = true;
+// เลขที่ใส่เองแล้วยังดันตัวนับไม่สำเร็จ (ออฟไลน์) — localStorage ของเครื่อง ผ่าน branchKey ไม่ลง state.settings
+var QUEUE_BUMP_PENDING_KEY = 'gsms-queue-bump-pending';
+
+function queueCounterInvalidErr(){
+  const e = new Error('queue counter out of range');
+  e.code = 'queue-counter-invalid';
+  return e;
 }
 
-function unlockQueueNo(){
-  view.ci_queueLocked = false;
-  render();
+/* A7 กันกดซ้ำ — ตัวแปรระดับโมดูล (var: goTab อาจถูกเรียกก่อนบรรทัดนี้รันตอนบูต) ตั้งแบบ synchronous
+   ก่อน await ใด ๆ เพราะ iPad ยิง tap สองครั้งก่อน render ได้ การ disable ปุ่มบนจออย่างเดียวไม่พอ
+   token: ผลที่มาช้า (หมดเวลาไปแล้ว / ล้างฟอร์ม / ออกจากหน้า) ต้องไม่สร้างใบงานตามหลัง */
+var ciIssuing = false;
+var ciIssueToken = 0;
+function cancelCheckinIssue(){
+  if(!ciIssuing) return;
+  ciIssueToken++;
+  ciIssuing = false;
 }
+
+/* R1/R2 — reserveQueueNo() throw แบบ synchronous ได้ (queueCounterRef ตอน activeBranch === null)
+   จึงห่อด้วย Promise.resolve().then · หมดเวลา = reject ด้วย deadline-exceeded
+   (transaction ตัวเก่าไม่ถูกยกเลิก ถ้ามัน commit ทีหลัง = รู 1 เลข ยอมรับตาม D5 — ห้ามลดตัวนับคืน) */
+function issueQueueNoWithTimeout(){
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if(done) return;
+      done = true;
+      const e = new Error('queue issue timeout');
+      e.code = 'deadline-exceeded';
+      reject(e);
+    }, QUEUE_ISSUE_TIMEOUT_MS);
+    Promise.resolve().then(() => reserveQueueNo()).then(
+      n => { if(done) return; done = true; clearTimeout(timer); resolve(n); },
+      e => { if(done) return; done = true; clearTimeout(timer); reject(e); });
+  });
+}
+
+function queueIssueFailKind(err){
+  const code = String((err && err.code) || '');
+  if(code.indexOf('permission-denied') >= 0) return 'perm';
+  if(code === 'queue-counter-invalid') return 'counter';
+  return 'net';
+}
+
+// U5 โผล่เฉพาะหลังออกเลขล้มครั้งที่ 2 ขึ้นไปในฟอร์มเดียวกัน และไม่ใช่เรื่องสิทธิ์
+function queueManualFallbackShown(){
+  const f = view.ci_issueFail;
+  return !!(QUEUE_MANUAL_FALLBACK && f && f.kind !== 'perm' && f.count >= 2);
+}
+
+/* M3 — ตรวจเลขที่พิมพ์เอง คืนข้อความผิด ('' = ใช้ได้ หรือยังว่าง) · ไม่แก้ค่าให้เอง
+   ข้อความเป็นข้อความล้วน ผู้แสดงต้อง escape (ทะเบียนมาจากข้อมูล) */
+// รูปแบบอย่างเดียว (ไม่ดูคิวซ้ำ) — ใช้ร่วมกับหน้าใบงาน (onJobQueueNoChange) ซึ่งมีด่านซ้ำของตัวเอง
+function queueNoFormatError(raw){
+  const v = String(raw == null ? '' : raw).trim();
+  if(!v) return '';
+  if(!/^\d+$/.test(v)) return 'ใส่ได้เฉพาะตัวเลข';
+  if(/^0+$/.test(v)) return 'เลขคิวเริ่มที่ 1';
+  if(v.charAt(0) === '0') return 'ไม่ต้องใส่ 0 นำหน้า — พิมพ์ ' + v.replace(/^0+/, '');
+  if(v.length > 3 || parseInt(v, 10) > QUEUE_NO_MAX) return 'เลขคิวได้ถึง ' + QUEUE_NO_MAX;
+  return '';
+}
+function manualQueueError(raw){
+  const v = String(raw == null ? '' : raw).trim();
+  if(!v) return '';
+  const fmt = queueNoFormatError(v);
+  if(fmt) return fmt;
+  const dup = queueNoTakenToday(v);
+  if(dup){
+    const pv = getVehicle(dup.vehicleId) || {};
+    return 'คิว ' + v + ' วันนี้ใช้แล้ว (' + (pv.plate || dup.jobNumber || 'อีกคันหนึ่ง') + ') — ใส่เลขอื่น';
+  }
+  return '';
+}
+function manualQueueOk(raw){
+  const v = String(raw == null ? '' : raw).trim();
+  return /^[1-9]\d{0,2}$/.test(v) && !manualQueueError(v);
+}
+
+/* R4 + decisions ข้อ 1 — เลขที่ใส่เองต้องดันตัวนับขึ้นไปด้วย ไม่งั้นคันถัดไปได้เลขซ้ำ
+   ดันไม่สำเร็จ (ออฟไลน์) = จดไว้ แล้วลองใหม่ตอน 'online' และหลังออกเลขสำเร็จครั้งถัดไป
+   จนได้ผล (true หรือ false เพราะตัวนับสูงกว่าแล้ว) · เลขของวันอื่น = ทิ้ง */
+function queueBumpPendingKey(){ return branchKey(QUEUE_BUMP_PENDING_KEY); }
+function readPendingQueueBump(){
+  try{
+    const d = JSON.parse(localStorage.getItem(queueBumpPendingKey()) || 'null');
+    return (d && typeof d === 'object') ? d : null;
+  }catch(e){ return null; }
+}
+function setPendingQueueBump(n){
+  try{
+    const day = queueDayKey();
+    const cur = readPendingQueueBump();
+    const keep = (cur && cur.day === day && Number(cur.n) > n) ? Number(cur.n) : n;
+    localStorage.setItem(queueBumpPendingKey(), JSON.stringify({ day: day, n: keep }));
+  }catch(e){}
+}
+function clearPendingQueueBump(){
+  try{ localStorage.removeItem(queueBumpPendingKey()); }catch(e){}
+}
+var queueBumpRetrying = false;
+function retryPendingQueueBump(){
+  const p = readPendingQueueBump();
+  if(!p) return Promise.resolve(false);
+  const n = Number(p.n);
+  if(p.day !== queueDayKey() || !Number.isInteger(n) || n < 1 || n > QUEUE_NO_MAX){
+    clearPendingQueueBump();
+    return Promise.resolve(false);
+  }
+  if(queueBumpRetrying) return Promise.resolve(false);
+  queueBumpRetrying = true;
+  return Promise.resolve().then(() => bumpQueueCounterTx(n)).then(r => {
+    queueBumpRetrying = false;
+    const now = readPendingQueueBump();   // ระหว่างรอ อาจมีเลขที่สูงกว่าถูกจดเพิ่ม — อย่าลบของใหม่
+    if(now && Number(now.n) === n && now.day === p.day) clearPendingQueueBump();
+    return r;
+  }, () => { queueBumpRetrying = false; return false; });
+}
+window.addEventListener('online', () => { retryPendingQueueBump(); });
 
 // เลขคิวที่ยังใช้อยู่ "วันนี้" — ไว้เตือนตอนพนักงานปลดล็อกแล้วพิมพ์เลขเอง
 function queueNoTakenToday(no){
@@ -19027,11 +19222,12 @@ function resetCheckin(){
   view.ci_newModelKey=''; view.ci_newBrand=''; view.ci_newModel=''; view.ci_newYear=''; view.ci_newColor=''; view.ci_newProvince='';
   view.ci_newCustomerName=''; view.ci_newCustomerPhone='';
   view.ci_showErrors=false;
-  view.ci_queueNo=''; view.ci_mileage=''; view.ci_checked=[]; view.ci_customComplaints=[]; view.ci_customInput=''; view.ci_photos=[]; view.ci_selectedParts=[];
+  view.ci_mileage=''; view.ci_checked=[]; view.ci_customComplaints=[]; view.ci_customInput=''; view.ci_photos=[]; view.ci_selectedParts=[];
   view.ci_estUnit='hour'; view.ci_estValue=0;
-  view.ci_queueLocked=false; view.ci_queueBusy=false; view.ci_queueErr='';
-  view.ci_queueClash=null;   // v4.3.4 Q2
-  view.ci_queueDay=''; view.ci_queueStale=false;   // v4.6.8 K6-P1
+  // v6.1.5 queue-on-save — ฟอร์มไม่ถือเลขคิว · ล้างสถานะออกเลขล้ม/ใส่เอง/แจ้งร่างเก่า
+  // และผลออกเลขที่ยังค้างอยู่ต้องไม่สร้างใบงานจากฟอร์มที่ถูกล้างไปแล้ว
+  view.ci_issueFail=null; view.ci_manualOpen=false; view.ci_manualQ=''; view.ci_oldQueueNote=null;
+  cancelCheckinIssue();
   view.ci_docTone=null;      // v4.3.7 — กลับไปใช้ค่าที่ระบบเสนอ
   clearCheckinDraft();
 }
@@ -19044,16 +19240,15 @@ function resetCheckin(){
    It's cleared on successful submit, or by ล้างฟอร์ม. */
 const CI_DRAFT_KEY = 'gsms-checkin-draft';
 const CI_DRAFT_FIELDS = [
-  'ci_queueNo','ci_plateQuery','ci_matchedVehicleId','ci_editMatch',
+  // v6.1.5 queue-on-save — ci_queueNo / ci_queueDay ออกจากร่างแล้ว (เลขออกตอนกดรับรถเท่านั้น)
+  'ci_plateQuery','ci_matchedVehicleId','ci_editMatch',
   'ci_newModelKey','ci_newBrand','ci_newModel','ci_newYear','ci_newColor','ci_newProvince',
   'ci_newCustomerName','ci_newCustomerPhone','ci_mileage',
   'ci_checked','ci_customComplaints','ci_photos',
   'ci_estUnit','ci_estValue',
   // v4.3.7 — โทนที่ช่างเลือกเองต้องติดไปกับร่างด้วย ไม่งั้นบันทึกร่างแล้วเปิดกลับมา
   // suggestedDocTone() จะชนะ แล้วสีที่เลือกไว้เด้งกลับเงียบ ๆ = "เสนอ" กลายเป็น "บังคับ"
-  'ci_docTone',
-  // v4.6.8 K6-P1 — วันที่ของเลขคิวในร่าง (localStorage เท่านั้น ไม่ขึ้นเซิร์ฟเวอร์)
-  'ci_queueDay'
+  'ci_docTone'
 ];
 
 /* v3.23.0 — คืนค่าว่าเซฟผ่านจริงไหม
@@ -19065,9 +19260,6 @@ const CI_DRAFT_FIELDS = [
 function saveCheckinDraft(){
   try{
     const d = {};
-    // v4.6.8 K6-P1 — เลขคิวต้องพกวันของมันไปด้วย ไม่มีเลข = ไม่มีวัน
-    if(!(view.ci_queueNo || '').toString().trim()) view.ci_queueDay = '';
-    else if(!view.ci_queueDay) view.ci_queueDay = queueDayKey();
     CI_DRAFT_FIELDS.forEach(f => { d[f] = view[f]; });
     localStorage.setItem(branchKey(CI_DRAFT_KEY), JSON.stringify(d));
     return true;
@@ -19085,16 +19277,17 @@ function loadCheckinDraft(){
     if(!raw) return false;
     const d = JSON.parse(raw);
     CI_DRAFT_FIELDS.forEach(f => { if(d[f] !== undefined) view[f] = d[f]; });
-    view.ci_queueDay = d.ci_queueDay || '';
-    /* v4.6.8 K6-P1 — ร่างค้างข้ามวัน: เลขคิวในร่างเป็นของเมื่อวาน คิวรีเซ็ตทุกเที่ยงคืน
-       ถ้าใช้ต่อ = ชนกับคันที่ได้เลขเดียวกันวันนี้ ทิ้งเลขเก่า ให้ ensureQueueReserved จองใหม่
-       (ร่างรุ่นเก่าที่ไม่มี ci_queueDay ตัดสินไม่ได้ ปล่อยตามเดิม — ด่าน checkinErrors ยังกันซ้ำ) */
-    if((view.ci_queueNo || '').toString().trim() && view.ci_queueDay && view.ci_queueDay !== queueDayKey()){
-      view.ci_queueNo = '';
-      view.ci_queueDay = '';
-      view.ci_queueLocked = false;
-      view.ci_queueClash = null;
-      view.ci_queueStale = true;
+    /* v6.1.5 queue-on-save C3/C4 — ร่างจากรุ่นก่อนอาจถือเลขคิวที่จองไว้ (หรือพิมพ์เอง แยกไม่ได้)
+       ทิ้งเลข "ไม่เรียก releaseQueueNo" (decisions.md: คืนเลขอาจถอยตัวนับไปชนเลขที่เครื่องอื่น
+       ถืออยู่ = เลขซ้ำ · ยอมเสียรู ≤ 1 เลขต่อเครื่องในวันอัปเดต) แล้วเขียนร่างที่ไม่มีเลขทับทันที
+       รีโหลดกี่รอบก็ไม่แจ้งซ้ำ · แจ้งบนฟอร์ม (U6) เพราะพนักงานอาจบอกเลขนั้นกับลูกค้าไปแล้ว */
+    const oldNo = String(d.ci_queueNo == null ? '' : d.ci_queueNo).trim();
+    if(oldNo){
+      const day = String(d.ci_queueDay || '');
+      const today = queueDayKey();
+      view.ci_oldQueueNote = (day === today && /^\d{1,4}$/.test(oldNo)) ? { kind:'today', no: oldNo }
+                           : (day && day !== today) ? { kind:'old' }
+                           : { kind:'unknown' };
       saveCheckinDraft();
     }
     return true;
@@ -19110,10 +19303,10 @@ function hasCheckinDraft(){
      saveCheckinDraft() เขียนร่างลง localStorage → กดย้อนกลับ → leaveCheckin() เห็นว่า
      "ไม่มีร่าง" เลยไม่ลบทิ้ง → รถคันถัดไปที่เป็นลูกค้าใหม่จริง ๆ เปิดหน้ารับรถมา
      ได้โทนส้มติดมาเงียบ ๆ โดยไม่มีแถบ "มีร่างค้างอยู่" ขึ้นเตือนด้วย (ซ่อนด้วย
-     เงื่อนไขเดียวกันนี้) แล้วสีผิดนั้นติดใบงานถาวร เพราะแก้โทนได้แค่ตอนรับรถ */
+     เงื่อนไขเดียวกันนี้) แล้วสีผิดนั้นติดใบงานถาวร เพราะแก้โทนได้แค่ตอนรับรถ
+     v6.1.5 — ไม่นับเลขคิวแล้ว (ฟอร์มไม่ถือเลข) */
   return !!(hasDocTone(view.ci_docTone)
     || (view.ci_plateQuery||'').trim()
-    || (view.ci_queueNo||'').trim()
     || (view.ci_mileage||'').toString().trim()
     || (view.ci_newCustomerName||'').trim()
     || (view.ci_newCustomerPhone||'').trim()
@@ -19122,38 +19315,19 @@ function hasCheckinDraft(){
     || (view.ci_photos||[]).length);
 }
 
-/* v4.3.4 — ข้อ Q1: กดล้างฟอร์มแล้วเลขคิวหายถาวร
-
-   ของเดิมล้างฟอร์มแล้ว releaseQueueNo() คืนเลข จากนั้น resetCheckin() เซ็ต
-   ci_queueNo = '' แล้วจบ — ไม่มีใครจองเลขใหม่ให้ เพราะ ensureQueueReserved()
-   ถูกเรียกจากที่เดียวคือ goTab('checkin') แต่คนกดล้างฟอร์มยังยืนอยู่หน้าเดิม
-   ไม่ได้ goTab ใหม่ ช่างจึงกรอกรถคันใหม่ทั้งใบด้วยช่องคิวว่าง แล้วบันทึกผ่านไปจริง
-   (นี่คือต้นเรื่องของ "คิวที่ 9-10 หายไปไหน แต่ช่างคีย์ไปแล้ว")
-
-   ที่ถูกคือ "ไม่ต้องคืนเลขเลย" — คนกดล้างฟอร์มเพราะกรอกผิด ยังจะรับรถคันต่อไป
-   ทันทีอยู่แล้ว เลขที่จองไว้ยังเป็นของเครื่องนี้และยังไม่ถูกใช้ ถือไว้ใช้ต่อได้เลย
-   ไม่ต้องยิง transaction คืนแล้วจองใหม่ ซึ่งทั้งเสียเลขเป็นรูและชนกับเครื่องอื่นได้
-   releaseQueueNo() ยังถูกต้องสำหรับการ "ออกจากหน้ารับรถ" (leaveCheckin) ตามเดิม */
+/* v4.3.4 Q1 เคยถือเลขคิวไว้ตอนล้างฟอร์ม (เลขจองตอนเปิดหน้า) · v6.1.5 queue-on-save:
+   ฟอร์มไม่มีเลขให้ถือหรือคืนแล้ว ล้างฟอร์ม = ล้างข้อมูลอย่างเดียว ไม่แตะตัวนับ */
 function clearCheckinForm(){
   uiConfirm('ล้างฟอร์มรับรถทั้งหมด?', () => {
-    const keepQueue = (view.ci_queueNo || '').toString().trim();
-    const keepDay = view.ci_queueDay || '';   // v4.6.8 K6-P1 — เลขเดิมคงวันเดิม
     resetCheckin();
-    if(keepQueue){
-      view.ci_queueNo = keepQueue;
-      view.ci_queueDay = keepDay;
-      view.ci_queueLocked = true;
-      saveCheckinDraft();
-    } else {
-      ensureQueueReserved();   // ไม่มีเลขอยู่ก่อน (จองไม่ติด) — ลองออกเลขให้ใหม่
-    }
     flashToast('ล้างฟอร์มแล้ว');
     render();
   }, 'ล้างฟอร์ม');
 }
 
 /* Leaving a half-filled check-in. Rather than deciding for the user, ask: keep the
-   draft to come back to, or throw it away. Nothing is asked when the form is empty. */
+   draft to come back to, or throw it away. Nothing is asked when the form is empty.
+   v6.1.5 — "ไม่บันทึก" ไม่ต้องคืนเลขคิวแล้ว (ไม่มีการจองตอนเปิดหน้า) */
 function leaveCheckin(){
   if(!hasCheckinDraft()){ goTab('joblist'); return; }
   uiChoice('ออกจากหน้ารับรถ?', [
@@ -19161,7 +19335,6 @@ function leaveCheckin(){
     { value:'discard', label:'ไม่บันทึก',       sub:'ล้างข้อมูลที่กรอกไว้ทั้งหมด',   icon:'trash', tone:'danger' }
   ], v => {
     if(v === 'discard'){
-      releaseQueueNo(view.ci_queueNo);
       resetCheckin();          // also clears the stored draft
       flashToast('ล้างฟอร์มแล้ว');
     } else {
@@ -19192,8 +19365,7 @@ function onPlateInput(value){
     // Nothing visible depends on this keystroke — leave the DOM (and the keyboard) alone.
     const bar = document.querySelector('.ci-sum');
     if(bar){
-      bar.textContent = upper.trim() || 'ยังไม่ได้ใส่ทะเบียน';
-      if(view.ci_queueNo) bar.textContent += ' · คิว ' + view.ci_queueNo;
+      bar.textContent = upper.trim() || 'ยังไม่ได้ใส่ทะเบียน';   // v6.1.5 — ไม่มี "· คิว N" ก่อนบันทึก (B2)
     }
     saveCheckinDraft();
     return;
@@ -19294,11 +19466,7 @@ function openModelPicker(){
    ย้ายมาตั้งธงตอนพิมพ์ แล้วให้ checkinErrors() คิดใหม่เองอีกชั้น (ไม่เชื่อธงค้าง) */
 function onCiFieldInput(field, value){
   view[field] = value;
-  if(field === 'ci_queueNo'){
-    const dup = queueNoTakenToday(value);
-    view.ci_queueClash = dup ? (dup.jobNumber || dup.id || '1') : null;
-    view.ci_queueDay = String(value || '').trim() ? queueDayKey() : '';   // v4.6.8 K6-P1 — พิมพ์วันนี้ = เลขของวันนี้
-  }
+  // v6.1.5 queue-on-save — ช่องคิวในฟอร์มไม่มีแล้ว ด่านคิวซ้ำย้ายไปอยู่ทางใส่เลขเอง (manualQueueError)
   saveCheckinDraft();
 }
 
@@ -19863,16 +20031,8 @@ function checkinProvince(){
 // คืนรายการสิ่งที่ยังขาด เรียงตามลำดับที่คนกรอกเจอบนหน้าจอ
 function checkinErrors(){
   const errs = [];
-  /* v4.3.4 — ข้อ Q1 + Q2: เลขคิวเป็นด่านบังคับ ไม่ใช่คำเตือน
-     คิดใหม่จาก state ตรงนี้ ไม่อ่านธง view.ci_queueClash เพราะธงอาจค้างจากการพิมพ์
-     ครั้งก่อน ส่วน snapshot จากเครื่องอื่นเข้ามาระหว่างนั้นก็ทำให้ธงเก่าผิดได้ */
-  const qno = (view.ci_queueNo || '').toString().trim();
-  if(!qno){
-    errs.push({ field:'queue', msg:'ยังไม่มีเลขคิว — กดออกเลขคิวใหม่ หรือกรอกเลขเอง' });
-  } else {
-    const dup = queueNoTakenToday(qno);
-    if(dup) errs.push({ field:'queue', msg:`เลขคิว ${qno} มีรถใช้ไปแล้ววันนี้ (${dup.jobNumber || ''}) — เปลี่ยนเลขก่อนบันทึก` });
-  }
+  /* v6.1.5 queue-on-save — ด่าน "ยังไม่มีเลขคิว / คิวซ้ำ" (v4.3.4 Q1+Q2) ออกจากด่านฟอร์มแล้ว
+     เลขคิวออกตอนกดรับรถ จึงไม่มีทางที่ฟอร์ม "ขาดเลข" · ทางใส่เลขเองตรวจซ้ำ/รูปแบบเองที่ manualQueueError */
   if(!(view.ci_plateQuery || '').trim()) errs.push({ field:'plate', msg:'กรุณากรอกทะเบียนรถ' });
   if(!checkinProvince()) errs.push({ field:'province', msg:'กรุณากรอกจังหวัดทะเบียน' });
   const digits = checkinMileageDigits();
@@ -19887,16 +20047,65 @@ function checkinErrorFor(field){
   return e ? e.msg : '';
 }
 
-function submitCheckin(){
-  const plate = (view.ci_plateQuery||'').trim().toUpperCase();
-  const mileage = (view.ci_mileage||'').toString().trim();
+/* ตรวจทุกอย่างที่ทำได้ "ก่อน" ออกเลข (A8) — ไม่ผ่าน = ไม่แตะ transaction ไม่เสียเลข */
+function checkinReadyOrExplain(){
   const blocking = checkinErrors();
   if(blocking.length){
     flashToast(blocking[0].msg);
     view.ci_showErrors = true;
     render();
-    return;
+    return false;
   }
+  // ลูกค้าใหม่ต้องมีชื่อ — เดิมเช็กกลางทางหลังแตะ state ไปแล้ว ตอนนี้เช็กก่อนออกเลข
+  if(!view.ci_matchedVehicleId && !stripCustomerPrefix(view.ci_newCustomerName)){
+    flashToast('กรุณากรอกชื่อลูกค้า');
+    return false;
+  }
+  return true;
+}
+
+/* v6.1.5 queue-on-save — ปุ่ม "รับรถ" / "ลองใหม่"
+   R1: ตรวจฟอร์ม → ธงกันซ้ำ + token (synchronous ก่อน await) → ออกเลข (หมดเวลา 10 วิ)
+   → token ยังตรง = สร้างใบงานในก้อนเดียว (createCheckinJob) · ล้ม = ไม่แตะ state เลย, เก็บร่าง, ข้อความ U4
+   คืน promise (ทางเทสต์/ผู้เรียกรอผลได้) — onclick ไม่ต้องสนใจค่าที่คืน */
+function submitCheckin(){
+  if(ciIssuing) return;   // A7 — กดซ้ำระหว่างรอ = เงียบ
+  if(!checkinReadyOrExplain()) return;
+  ciIssuing = true;
+  const token = ++ciIssueToken;
+  view.ci_manualOpen = false;
+  render();
+  return issueQueueNoWithTimeout().then(n => {
+    if(token !== ciIssueToken) return null;   // หมดเวลา/ล้างฟอร์ม/ออกจากหน้าไปแล้ว — ผลที่มาช้าไม่สร้างใบ
+    ciIssuing = false;
+    const job = createCheckinJob(String(n), false);
+    retryPendingQueueBump();   // มีเลขใส่เองค้างดันตัวนับ = เน็ตกลับมาแล้ว ลองอีกที
+    return job;
+  }, err => {
+    if(token !== ciIssueToken) return null;
+    ciIssuing = false;
+    onCheckinIssueFailed(err);
+    return null;
+  });
+}
+
+/* D1/D3/M5 — ล้ม = ไม่สร้างใบงาน ไม่แตะลูกค้า/รถ ไม่เขียน board · ข้อมูลฟอร์มอยู่ครบ + เก็บร่าง
+   รหัส error ไม่ขึ้นจอ (ช่างอ่านไม่รู้เรื่อง) — ลง console อย่างเดียว */
+function onCheckinIssueFailed(err){
+  const kind = queueIssueFailKind(err);
+  const prev = view.ci_issueFail;
+  view.ci_issueFail = { kind: kind, count: (prev && prev.count || 0) + 1 };
+  try{ console.warn('[queue] ออกเลขคิวไม่ได้', String((err && err.code) || '')); }catch(e){}
+  saveCheckinDraft();
+  safeRender();
+}
+
+/* สร้างใบงานจากฟอร์ม หลังได้เลขคิวแล้วเท่านั้น (A9/A10) — ทุกอย่างที่ submitCheckin เดิมทำ
+   ย้ายมาอยู่ที่นี่ทั้งก้อน แบบ synchronous: ห้ามแตะ state.customers / vehicle.mileage ก่อนได้เลข
+   (ออกเลขล้ม = ลูกค้า/รถกำพร้า และกด "ลองใหม่" = ลูกค้าซ้ำ) · genJobNumber/createdAt คิดตอนนี้ (C2/E2) */
+function createCheckinJob(queueNo, manual){
+  const plate = (view.ci_plateQuery||'').trim().toUpperCase();
+  const mileage = (view.ci_mileage||'').toString().trim();
 
   /* ci_newModelKey holds the model's ID, not its name. Matching by name used to fall
      through when the catalogue changed, and the brand was then guessed from the first
@@ -19928,7 +20137,6 @@ function submitCheckin(){
     vehicle.color = view.ci_newColor || vehicle.color;
     vehicle.mileage = mileage;
   } else {
-    if(!stripCustomerPrefix(view.ci_newCustomerName)){ flashToast('กรุณากรอกชื่อลูกค้า'); return; }
     customer = { id: uid(), name: stripCustomerPrefix(view.ci_newCustomerName), phone: view.ci_newCustomerPhone.trim() };   // v5.1.10 เก็บชื่อเปล่า
     state.customers.push(customer);
     vehicle = {
@@ -19952,7 +20160,7 @@ function submitCheckin(){
   const job = {
     id: uid(),
     jobNumber: genJobNumber(),
-    queueNo: (view.ci_queueNo || '').trim(),
+    queueNo: String(queueNo),   // v6.1.5 — ออกตอนบันทึก (หรือใส่เองหลังออกเลขล้ม) จำนวนเต็มฐาน 10 ไม่มีศูนย์นำ
     vehicleId: vehicle.id,
     customerId: customer.id,
     mileageIn: mileage,
@@ -19986,10 +20194,75 @@ function submitCheckin(){
   saveState(true);
   savePhotosForJob(job.id, fullPhotos);
   if(coverData) setJobCoverFromDataUrl(job.id, coverData);
-  flashToast('รับรถสำเร็จ — ' + job.jobNumber);
+  flashToast('รับรถแล้ว · คิว ' + job.queueNo + (manual ? ' (ใส่เอง)' : ''));   // textContent — ไม่ตีความ HTML
   resetCheckin();
   openJob(job.id);
+  // U3 — แบนเนอร์เลขคิวตัวใหญ่บนหัวหน้าใบงาน (ธงใน view เท่านั้น openJob/backToList/goTab ล้างทิ้ง)
+  view.ci_justIssued = { jobId: job.id, manual: !!manual };
+  render();
+  return job;
 }
+
+/* ---- U5 / D4 ทางหนี "ใส่เลขคิวเอง" (เผยหลังออกเลขล้มครั้งที่ 2 · ไม่ใช่ permission-denied) ---- */
+function openManualQueue(){
+  if(!queueManualFallbackShown()) return;
+  view.ci_manualOpen = true;
+  view.ci_manualQ = '';
+  render();
+  setTimeout(() => { const el = document.getElementById('ci-manual-q'); if(el && el.focus) el.focus(); }, 30);
+}
+function closeManualQueue(){
+  view.ci_manualOpen = false;
+  view.ci_manualQ = '';
+  render();
+}
+// ตรวจทันทีที่พิมพ์ แต่ไม่ render() ทั้งหน้า (คีย์บอร์ดมือถือจะเด้งกลับ) — แก้เฉพาะข้อความผิดกับปุ่มยืนยัน
+function manualQueueButtonLabel(raw){
+  const v = String(raw == null ? '' : raw).trim();
+  return manualQueueOk(v) ? 'รับรถด้วยคิว ' + v : 'รับรถด้วยคิวนี้';
+}
+function onCiManualQueueInput(value){
+  view.ci_manualQ = String(value == null ? '' : value);
+  const errEl = document.getElementById('ci-manual-err');
+  if(errEl) errEl.textContent = manualQueueError(view.ci_manualQ);
+  const btn = document.getElementById('ci-manual-ok');
+  if(btn){
+    btn.disabled = !manualQueueOk(view.ci_manualQ);
+    btn.textContent = manualQueueButtonLabel(view.ci_manualQ);
+  }
+}
+/* M3 ด่านตอนบันทึก (ไม่พึ่ง disabled/inputmode) · M4 เลขสูงกว่าคิวล่าสุดวันนี้ + 20 = ถามยืนยัน
+   บันทึกแล้วดันตัวนับตาม (bumpQueueCounterTo) — ออฟไลน์ = จดค้างไว้ ลองใหม่ตอนเน็ตกลับ
+   เจ้าของยอมรับความเสี่ยงเลขซ้ำกับเครื่องที่ออนไลน์ช่วงเน็ตล่ม (decisions.md ข้อ 1) */
+function submitCheckinManualQueue(){
+  if(ciIssuing || !queueManualFallbackShown() || !view.ci_manualOpen) return;
+  const v = String(view.ci_manualQ || '').trim();
+  if(!manualQueueOk(v)){
+    flashToast(manualQueueError(v) || 'ใส่เลขคิวก่อน');
+    return;
+  }
+  if(!checkinReadyOrExplain()) return;
+  const n = parseInt(v, 10);
+  const top = maxQueueNoToday();
+  const go = () => {
+    // ระหว่างรอยืนยัน snapshot อาจพาใบที่ใช้เลขนี้เข้ามา หรือกดออกเลขอัตโนมัติไปแล้ว — ตรวจอีกรอบ
+    if(ciIssuing || !view.ci_manualOpen || !manualQueueOk(String(n))){
+      flashToast(manualQueueError(String(n)) || 'ใส่เลขคิวใหม่อีกครั้ง');
+      safeRender();
+      return;
+    }
+    createCheckinJob(String(n), true);
+    setPendingQueueBump(n);
+    retryPendingQueueBump();
+  };
+  if(n > top + 20){
+    uiConfirm(`คิว ${n} สูงกว่าคิวล่าสุดวันนี้ (${top}) มาก — ถูกต้องไหม?`, go, 'ใช้คิว ' + n, 'แก้เลข');
+    return;
+  }
+  go();
+}
+function dismissCheckinBanner(){ view.ci_justIssued = null; render(); }
+function dismissOldQueueNotice(){ view.ci_oldQueueNote = null; render(); }
 
 /* ---------------- Job detail: status ---------------- */
 // Cars in เอารถลง or ส่งแล้ว have physically left the shop, so whatever lift they were
@@ -23351,15 +23624,8 @@ function renderCheckin(){
     <h3><span class="ci-step">1</span>${icon('car',15)} รถคันนี้</h3>
     <div class="row3">
       <div class="field">
-        <label>คิวที่ ${view.ci_queueLocked ? '<span class="q-lock-tag">ล็อกไว้แล้ว</span>' : ''}</label>
-        ${view.ci_queueBusy
-          ? `<div class="q-lock-box q-lock-wait">กำลังจองเลข...</div>`
-          : view.ci_queueLocked
-            ? `<div class="q-lock-box">${escapeHtml(view.ci_queueNo)}</div>`
-            : `<input type="text" inputmode="numeric" class="mono" placeholder="เช่น 8" value="${escapeAttr(view.ci_queueNo)}" oninput="onCiFieldInput('ci_queueNo', this.value)" style="font-size:20px; font-weight:700; text-align:center;">`}
-        ${view.ci_queueLocked
-          ? `<button type="button" class="q-lock-edit" onclick="unlockQueueNo()">แก้เอง</button>`
-          : ''}
+        <label>คิวที่</label>
+        <div class="q-pending">${icon('clock',16)}<span>ได้เลขตอนกดรับรถ</span></div>
       </div>
       <div class="field plate-suggest-wrap">
         <label>ทะเบียน</label>
@@ -23377,7 +23643,7 @@ function renderCheckin(){
           autocapitalize="none" autocorrect="off" spellcheck="false">
         ${view.ci_showErrors && checkinErrorFor('province') ? `<div class="field-err">${escapeHtml(checkinErrorFor('province'))}</div>` : ''}
       </div>
-    </div>`;
+    </div>${renderOldQueueNotice()}`;
 
   if(matched){
     html += `<div class="match-card">
@@ -23395,14 +23661,6 @@ function renderCheckin(){
     <input type="number" inputmode="numeric" class="mono ${view.ci_showErrors && checkinErrorFor('mileage') ? 'bad' : ''}" placeholder="เลขไมล์ปัจจุบัน (กม.)" value="${escapeAttr(view.ci_mileage)}" oninput="onCiFieldInput('ci_mileage', this.value)" style="font-size:20px; font-weight:700;">
     ${view.ci_showErrors && checkinErrorFor('mileage') ? `<div class="field-err">${escapeHtml(checkinErrorFor('mileage'))}</div>` : ''}
   </div>
-  ${(() => {
-    if(view.ci_queueErr) return `<div class="q-warn">${escapeHtml(view.ci_queueErr)}</div>`;
-    if(view.ci_queueLocked) return '';
-    const clash = queueNoTakenToday(view.ci_queueNo);
-    if(!clash) return '';
-    const v = getVehicle(clash.vehicleId) || {};
-    return `<div class="q-warn">คิว ${escapeHtml((view.ci_queueNo||'').trim())} วันนี้ถูกใช้ไปแล้วกับ ${escapeHtml(v.plate || clash.jobNumber || 'อีกคันหนึ่ง')} — ถ้าบันทึกจะมีคิวซ้ำสองคัน</div>`;
-  })()}
   </div>`;
 
   if(showNewFields){
@@ -23510,13 +23768,74 @@ function renderCheckin(){
   // screens long and hunting for the bottom every time costs real seconds.
   const errs = checkinErrors();
   const ready = errs.length === 0;
-  html += `<div class="ci-submit-bar">
-    <div class="ci-sum">${ready
-      ? escapeHtml((view.ci_plateQuery||'').trim()) + (view.ci_queueNo ? ' · คิว '+escapeHtml(view.ci_queueNo) : '')
-      : `<span class="ci-missing">${icon('minus',13)} ยังกรอกไม่ครบ: ${escapeHtml(errs.map(e=>e.msg).join(' · '))}</span>`}</div>
-    <button class="btn big ${ready?'':'secondary'}" onclick="submitCheckin()">${icon('checkCircle',18)} รับรถ</button>
+  // v6.1.5 queue-on-save — U2 กำลังออกเลข · U4 ออกเลขล้ม (+U5 ใส่เลขเอง) · B2 ไม่มี "· คิว N" ก่อนบันทึก
+  const busy = ciIssuing;
+  const fail = view.ci_issueFail;
+  html += `<div class="ci-submit-bar${fail && !busy ? ' has-alert' : ''} no-print">
+    ${fail && !busy ? renderCheckinIssueAlert(fail) : ''}
+    <div class="ci-sum${busy ? ' is-wait' : ''}">${busy
+      ? `<span class="ci-sum-wait">อย่าปิดหน้านี้ — กำลังบันทึก</span>`
+      : ready
+        ? escapeHtml((view.ci_plateQuery||'').trim())
+        : `<span class="ci-missing">${icon('minus',13)} ยังกรอกไม่ครบ: ${escapeHtml(errs.map(e=>e.msg).join(' · '))}</span>`}</div>
+    ${busy
+      ? `<button class="btn big is-busy ci-submit-btn" disabled aria-busy="true">${icon('clock',18)} กำลังออกเลขคิว...</button>`
+      : (fail && ready)
+        ? `<button class="btn big ci-submit-btn" onclick="submitCheckin()">${icon('history',18)} ลองใหม่</button>`
+        : `<button class="btn big ci-submit-btn ${ready?'':'secondary'}" onclick="submitCheckin()">${icon('checkCircle',18)} รับรถ</button>`}
   </div>`;
   return html;
+}
+
+/* v6.1.5 queue-on-save U1 — ช่อง "คิวที่" ก่อนบันทึกเป็นกล่องอ่านอย่างเดียว (.q-pending ขอบประ) ไม่ใช่ input
+   U6 — แจ้งครั้งเดียวว่าเลขคิวในร่างรุ่นเก่าถูกทิ้ง (ตัวเลขจาก localStorage: แสดงเฉพาะตัวเลขล้วน + escape) */
+function renderOldQueueNotice(){
+  const n = view.ci_oldQueueNote;
+  if(!n) return '';
+  const msg = n.kind === 'today'
+    ? 'เลขคิว ' + n.no + ' ในร่างเดิมถูกยกเลิก — จะได้เลขใหม่ตอนกดรับรถ ถ้าบอกลูกค้าไปแล้ว ให้แจ้งเลขใหม่'
+    : n.kind === 'old'
+      ? 'ร่างนี้ค้างจากวันก่อน — เลขคิวเก่าถูกยกเลิก จะได้เลขใหม่ตอนกดรับรถ'
+      : 'เลขคิวในร่างเดิมถูกยกเลิก — จะได้เลขใหม่ตอนกดรับรถ ถ้าบอกลูกค้าไปแล้ว ให้แจ้งเลขใหม่';
+  return `<div class="q-old-note no-print" role="status"><span>${escapeHtml(msg)}</span><button type="button" class="q-old-x" onclick="dismissOldQueueNotice()" aria-label="ปิด" title="ปิด">${icon('x',14)}</button></div>`;
+}
+
+/* U4 กล่องเตือนในแถบรับรถ (เหนือปุ่ม) + U5 ทางใส่เลขเอง — ทุกค่าผ่าน escapeHtml/escapeAttr (M1) */
+function renderCheckinIssueAlert(fail){
+  const L = fail.kind === 'perm'
+    ? ['บัญชีนี้ออกเลขคิวไม่ได้ (ไม่มีสิทธิ์)', 'แจ้งแอดมินให้ตรวจสิทธิ์บัญชี — ข้อมูลที่กรอกยังอยู่ครบ']
+    : fail.kind === 'counter'
+      ? ['ตัวนับคิวผิดปกติ — แจ้งแอดมิน', 'ข้อมูลที่กรอกยังอยู่ครบ']
+      : ['ออกเลขคิวไม่ได้ — เช็กอินเทอร์เน็ตแล้วกดลองใหม่', 'ข้อมูลที่กรอกยังอยู่ครบ'];
+  let manual = '';
+  if(queueManualFallbackShown()){
+    if(!view.ci_manualOpen){
+      manual = `<div class="ci-alert-manual">
+        <span>เน็ตล่มนาน?</span>
+        <button type="button" class="btn secondary small ci-tap" onclick="openManualQueue()">ใส่เลขคิวเอง</button>
+      </div>`;
+    } else {
+      const q = String(view.ci_manualQ || '');
+      const err = manualQueueError(q);
+      const ok = manualQueueOk(q);
+      manual = `<div class="ci-alert-manual is-open">
+        <div class="ci-manual-head">ใส่เลขคิวเอง (ใช้ตอนเน็ตล่มเท่านั้น)</div>
+        <div class="ci-manual-row">
+          <input type="text" id="ci-manual-q" class="ci-manual-q mono" inputmode="numeric" pattern="[0-9]*" maxlength="3"
+            autocomplete="off" placeholder="เช่น ${escapeAttr(String(maxQueueNoToday() + 1))}" value="${escapeAttr(q)}"
+            oninput="onCiManualQueueInput(this.value)" aria-describedby="ci-manual-err">
+          <button type="button" id="ci-manual-ok" class="btn small ci-tap" onclick="submitCheckinManualQueue()"${ok ? '' : ' disabled'}>${escapeHtml(manualQueueButtonLabel(q))}</button>
+          <button type="button" class="btn secondary small ci-tap" onclick="closeManualQueue()">ยกเลิก</button>
+        </div>
+        <div class="ci-manual-err" id="ci-manual-err" aria-live="polite">${escapeHtml(err)}</div>
+        <div class="ci-manual-warn">ระวัง: เครื่องอื่นที่ออนไลน์อาจได้เลขเดียวกัน — ตรวจกระดานคิวก่อน</div>
+      </div>`;
+    }
+  }
+  return `<div class="ci-issue-alert no-print" role="alert">
+    <div class="ci-alert-msg">${icon('bell',15)}<div><div class="ci-alert-l1">${escapeHtml(L[0])}</div><div class="ci-alert-l2">${escapeHtml(L[1])}</div></div></div>
+    ${manual}
+  </div>`;
 }
 
 function toggleBayBoard(){ view.bayBoardOpen = !view.bayBoardOpen; render(); }
@@ -23644,6 +23963,24 @@ function onJobQueueNoChange(jobId, value){
   const next = (value || '').trim();
   const prev = String(job.queueNo == null ? '' : job.queueNo).trim();
   if(next === prev){ render(); return; }
+  /* v6.1.5 (ขั้น 5 รอบ 1 · security) — รับเฉพาะ 1–999 ไม่มีศูนย์นำ ข้อความเดียวกับ "ใส่เลขคิวเอง"
+     ไม่งั้นคิว "1500"/"9x" ของใบวันนี้กลายเป็นพื้นที่ทำให้ออกเลขอัตโนมัติล้ม · ว่าง = ล้างคิวได้ตามเดิม */
+  const fmtErr = queueNoFormatError(next);
+  if(fmtErr){
+    render();   // ช่องกลับไปแสดงเลขเดิมทันที ไม่ค้างค่าที่ถูกปฏิเสธ
+    uiModal({
+      message: `เลขคิว "${next}" ใช้ไม่ได้ — ${fmtErr} · ` + (prev ? `ยังเป็นคิว ${prev} เหมือนเดิม` : 'ยังไม่มีเลขคิวเหมือนเดิม'),
+      okLabel: 'แก้เลขคิว',
+      cancelLabel: 'คงคิวเดิม',
+      onOk: () => {
+        setTimeout(() => {
+          const el = document.getElementById('job-queue-' + jobId);
+          if(el){ el.focus(); try{ el.select(); }catch(e){} }
+        }, 30);
+      }
+    });
+    return;
+  }
   const clash = queueNoClashForJob(job, next);
   if(clash){
     const v = getVehicle(clash.vehicleId) || {};
@@ -23671,10 +24008,14 @@ function onJobQueueNoChange(jobId, value){
 }
 
 /* v4.6.8 K6-P2 — ขยับ config/queueCounter ขึ้นไปอย่างน้อย n (ไม่ลด) ใน transaction
-   แบบเดียวกับ reserveQueueNo · ล้ม (ออฟไลน์/สิทธิ์) = เงียบ ด่านคิวซ้ำในเครื่องยังทำงาน */
-function bumpQueueCounterTo(n){
+   แบบเดียวกับ reserveQueueNo · ล้ม (ออฟไลน์/สิทธิ์) = เงียบ ด่านคิวซ้ำในเครื่องยังทำงาน
+   v6.1.5 M4 — เพดาน n <= 999 ที่ตัวนี้เอง (กันผู้เรียกทุกทาง รวม onJobQueueNoChange) พิมพ์ผิด 9000
+   ครั้งเดียวต้องไม่ดันตัวนับทั้งสาขาไปจนเที่ยงคืน · bumpQueueCounterTx = ตัวเดียวกันแต่ไม่กลืน error
+   (ให้ retryPendingQueueBump แยก "ล้ม" ออกจาก "ไม่ต้องดันแล้ว" ได้) */
+function bumpQueueCounterTx(n){
   n = Number(n);
   if(!db || !isFinite(n) || n <= 0) return Promise.resolve(false);
+  if(n > QUEUE_NO_MAX) return Promise.resolve(false);
   const ref = queueCounterRef();
   const day = queueDayKey();
   return db.runTransaction(tx =>
@@ -23690,7 +24031,10 @@ function bumpQueueCounterTo(n){
       tx.set(ref, payload, { merge: true });
       return true;
     })
-  ).catch(() => false);
+  );
+}
+function bumpQueueCounterTo(n){
+  return Promise.resolve().then(() => bumpQueueCounterTx(n)).catch(() => false);
 }
 
 // A rough price staff can jot down before there's a full itemized quote (job.partsNeeded
@@ -26764,7 +27108,32 @@ function scrollToJobParts(){
   }
 }
 
+/* v6.1.5 queue-on-save U3 — เลขคิวตัวใหญ่บนหัวหน้าใบงานที่ "เพิ่งรับในเครื่องนี้" ให้พนักงานอ่านบอกลูกค้า
+   ไม่ใช่ toast (หายใน 1.6 วิ) ไม่ใช่ modal (ต้องกดปิดทุกคัน) · อยู่จนกด "ปิด" หรือออกจากหน้า
+   ธงอยู่ใน view เท่านั้น (ไม่ลง state/localStorage/Firestore) · no-print เอง เพราะอยู่นอก wrapper no-print
+   M1 — ทุกค่า (คิว, เลขใบงาน) ผ่าน escapeHtml / escapeAttr */
+function renderCheckinQueueBanner(job){
+  const b = view.ci_justIssued;
+  if(!b || !job || b.jobId !== job.id) return '';
+  return `<div class="qi-banner no-print" role="status">
+    <div class="qi-main">
+      <div class="qi-lab">รับรถแล้ว · บอกลูกค้า</div>
+      <div class="qi-qrow">
+        <span class="qi-k">คิวที่</span>
+        <span class="qi-num">${escapeHtml(String(job.queueNo || '-'))}</span>
+        ${b.manual ? '<span class="qi-manual">ใส่เอง</span>' : ''}
+      </div>
+      <div class="qi-job">ใบงาน ${escapeHtml(String(job.jobNumber || ''))}</div>
+    </div>
+    <div class="qi-btns">
+      <button type="button" class="btn small qi-print" onclick="printJobCheckin(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบรับรถ</button>
+      <button type="button" class="btn secondary small qi-close" onclick="dismissCheckinBanner()">ปิด</button>
+    </div>
+  </div>`;
+}
+
 function renderJobDetail(jobId){
+
   const job = getJob(jobId);
   if(!job){ view.tab = 'joblist'; view.jobId = null; return renderJobList(); }
   const v = getVehicle(job.vehicleId) || {};
@@ -26779,7 +27148,7 @@ function renderJobDetail(jobId){
       <button class="btn secondary small" onclick="printJobCheckin(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบรับรถ</button>
       <button class="btn secondary small" onclick="printJobQuote(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบเสนอราคา</button>
     </div>
-  </div>${printCaptureWarnHtml(job.id)}${jobSyncNoticeHtml(job)}`;
+  </div>${renderCheckinQueueBanner(job)}${printCaptureWarnHtml(job.id)}${jobSyncNoticeHtml(job)}`;
 
   if(view.je_editing && view.je_jobId === jobId){
     html += renderJobEditForm(job);
