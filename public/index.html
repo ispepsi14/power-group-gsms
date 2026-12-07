@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.7";
+  const APP_VERSION = "6.1.8";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3598,6 +3598,24 @@
               genJobNumber ยังอยู่แต่ไม่ถูกเรียกตอนสร้างใบ · ไม่มีฟิลด์ใหม่ · ไม่เพิ่ม transaction
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / firestore.rules
               เทสต์: tests/jobno-unique.guard.js · branch M1 / queue-late-reuse R11-1 / queue-on-save M1-1 / gaps S11 ต่อสายใหม่ (QA)
+     v6.1.8 — ใบรับรถ: บรรทัดนำของมีค่าออกจากรถ ตัวใหญ่ สีแดง + ประโยครับทราบในช่องลายเซ็นลูกค้า (2026-12-07) · งาน valuables-notice (docs/specs/valuables-notice.md)
+              1. ใบรับรถ A (renderJobPrintPage + ภาพ LINE) / B (renderJobEstimateForm) / C (renderBlankForm): บรรทัด "* โปรดตรวจสอบและนำสิ่งของมีค่า…"
+                 ย้ายจาก .pv-foot / .bf-foot ไปอยู่ใน <div class="pv-valuables"> ของตัวเอง — แดง #c00 หนา ไม่เอียง จอ 15px / พิมพ์ 12px (เดิม 9px เทาเอียง)
+                 ใบ C: บรรทัด "หน้านี้สำหรับกรอกด้วยลายมือ…" ยังอยู่ใน .bf-foot เดิม · ข้อความเดิมทุกตัวอักษร
+              2. กล่องลายเซ็นลูกค้า: ใต้ป้าย "ลูกค้า (รับทราบ)" มี .pv-sign-ack ประโยครับทราบ (ข้อความสุดท้ายดูข้อ 5)
+                 (pvSignBoxHtml ใส่เมื่อ role === 'customerAck' · ใบ C ใส่ใน .bf-sign-box ของลูกค้า) · กล่องเจ้าหน้าที่ไม่เปลี่ยน
+              3. แป้นเซ็น customerAck (openSignaturePad): โชว์บรรทัดของมีค่า (.sig-valuables แดง · โหมดมืด #ff4d4d) + ประโยครับทราบก่อนเซ็น · แป้นเจ้าหน้าที่ไม่เปลี่ยน
+              4. (รอบ 2 ตามเจ้าของดูพรีวิว) ใบรับรถ A/B + ภาพ LINE — CSS ล้วน ผ่าน .ci-form (ใบเสนอราคาไม่โดน):
+                 เว้นระยะเหนือบรรทัดแดง 4mm · บรรทัดแดง→กล่องเบอร์ 4mm · กล่องเบอร์→ลายเซ็น 7mm · ช่องเขียนลายเซ็น 20mm คงเดิม
+                 ป้าย "เจ้าหน้าที่รับรถ" / "ลูกค้า (รับทราบ)" 11 → 15px หนา · ประโยครับทราบ 12.5px (พิมพ์เดิม 9.5px) · ช่องห่างสองกล่อง 14 → 10mm
+                 แป้นเซ็น customerAck: คำว่า "รับผิดชอบ" ห่อ white-space:nowrap ไม่ให้ตัดกลางคำบน iPad
+              5. (รอบ 3–4 ข้อความสุดท้ายของเจ้าของ) บรรทัดแดงใบรับรถ A/B/C + ภาพ LINE + แป้นเซ็น customerAck:
+                 "* หมายเหตุ: ลูกค้ากรุณาตรวจสอบและนำทรัพย์สินมีค่าออกจากรถก่อนส่งมอบรถเข้ารับบริการ ทางร้านไม่รับผิดชอบกรณีทรัพย์สินมีค่าที่ทิ้งไว้ในรถสูญหาย และเซ็นรับทราบเงื่อนไขงานบริการของศูนย์บริการ"
+                 ประโยครับทราบ (pvSignBoxHtml / ใบ C / แป้นเซ็น):
+                 "ข้าพเจ้าได้นำทรัพย์สินมีค่าออกจากรถแล้ว และได้อ่านและรับทราบหมายเหตุข้างต้น รวมถึงเงื่อนไขการให้บริการของศูนย์บริการแล้ว"
+                 คำผสม (ตรวจสอบ / ทรัพย์สินมีค่า / เข้ารับบริการ / รับผิดชอบ / สูญหาย / เซ็นรับทราบ / เงื่อนไข / ศูนย์บริการ / หมายเหตุ / ข้างต้น / การให้บริการ / รับทราบ) ห่อ white-space:nowrap ไม่ให้ตัดกลางคำ · ข้อความที่เห็นตรงตามเจ้าของทุกตัวอักษร
+              ข้อความคงที่ ไม่มีข้อมูลผู้ใช้แทรก · ใบเสนอราคา (.qt-note / พรีวิว .pv-foot) ไม่แตะ — ยังเป็น "* โปรดตรวจสอบ…" เดิม
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/valuables-notice.guard.js
               -->
 
 
@@ -6363,6 +6381,14 @@
   .pv-promo-box .d{color:var(--text-2); font-size:12.5px; margin:3px 0 6px;}
   .pv-promo-box .p{font-weight:700; font-size:15px; color:var(--red);}
   .pv-foot{font-size:11.5px; color:var(--text-2); font-style:italic; margin-top:14px;}
+  /* v6.1.8 — ใบรับรถ: บรรทัดของมีค่า ตัวใหญ่ แดง หนา ไม่เอียง (ใบเสนอราคายังใช้ .pv-foot/.qt-note เดิม) */
+  .pv-valuables{font-size:15px; color:#c00; font-weight:700; font-style:normal; line-height:1.35; margin-top:14px;}
+  /* v6.1.8 — ประโยครับทราบในกล่องลายเซ็นลูกค้า (ใบรับรถ A/B/C) */
+  .pv-sign-ack{font-size:11px; color:#1b1f24; font-weight:600; line-height:1.3; margin-top:2px;}
+  /* v6.1.8 — แป้นเซ็นลูกค้า (customerAck): ให้ลูกค้าอ่านก่อนเซ็น */
+  .sig-valuables{font-size:15px; color:#c00; font-weight:700; font-style:normal; line-height:1.35; margin:0 2px 6px;}
+  .sig-ack{font-size:13.5px; font-weight:600; margin:0 2px 8px;}
+  html[data-mode="dark"] .sig-valuables{color:#ff4d4d;}
   .pv-section-title{font-weight:700; font-size:14px; margin:14px 0 8px;}
   .pv-value{font-weight:600; min-width:0; overflow-wrap:anywhere;}
   .pv-tags{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;}
@@ -7069,10 +7095,19 @@
     border-radius:3px; background:#fff;
   }
   .ci-form .pv-foot{margin-top:5px;}
+  /* v6.1.8 (รอบ 2 ตามเจ้าของดูพรีวิว) — ใบรับรถ A/B (+ภาพ LINE ที่ใช้ชิ้นเดียวกัน) เว้นระยะให้โปร่ง:
+     เหนือบรรทัดของมีค่า (แยกจากแถวรวมเป็นเงิน) · ระหว่างบรรทัดแดงกับกล่องเบอร์โทร · ระหว่างกล่องเบอร์กับลายเซ็น
+     ใช้ .ci-form (มีแค่ใบรับรถ) ใบเสนอราคา (.qt-page) ไม่โดน · ล้นหน้าเมื่อไหร่ autoFitPrintPages ย่อให้เอง */
+  .ci-form .pv-valuables{margin-top:4mm;}
+  .ci-form .pv-valuables + .callbox{margin-top:4mm;}
   /* ลายเซ็นคนไทยกินความสูง 15-20mm ของเดิม 32px เซ็นจริงไม่พอ */
-  .ci-form .pv-signatures{margin-top:4mm !important; gap:14mm !important;}
+  .ci-form .pv-signatures{margin-top:7mm !important; gap:10mm !important;}
   .ci-form .pv-sign-line{height:20mm !important; border-bottom:1.4px solid #1b1f24 !important;}
-  .ci-form .pv-sign-label{font-size:11px !important; color:#1b1f24 !important; font-weight:600;}
+  /* v6.1.8 รอบ 2 — ป้าย "เจ้าหน้าที่รับรถ" / "ลูกค้า (รับทราบ)" ใหญ่ขึ้น 11 → 15px (+36%) เฉพาะใบรับรถ
+     ความสูงช่องเขียนลายเซ็น (.pv-sign-line 20mm) คงเดิม · ใบเสนอราคายังใช้ .pv-sign-label 10/11.5px เดิม */
+  .ci-form .pv-sign-label{font-size:15px !important; color:#1b1f24 !important; font-weight:700; margin-top:2px;}
+  /* ชนะ .pv-sign-ack{font-size:9.5px} ใน @media print ด้วยความเฉพาะเจาะจง (0,2,0) ทั้งจอและพิมพ์ */
+  .ci-form .pv-sign-ack{font-size:12.5px; line-height:1.3; margin-top:3px;}
 
   /* ===== ใบรับรถแบบตรวจเช็คด่วน (v4.0.0) — ทางเลือกที่ 2 นอกจากตารางเปล่า =====
      ใช้สี/เส้นขอบชุดเดียวกับตาราง .bl ข้างบนทุกจุด (#1b1f24 / #dfe3e7 / #b9c0c7)
@@ -7342,6 +7377,8 @@
     /* บรรทัดนี้มาทีหลัง .pv-foot ตัวอื่นในบล็อกเดียวกัน จึงเป็นตัวที่ชนะจริง
        ถ้าจะแก้ระยะห่าง ต้องแก้ที่นี่ ไม่ใช่เขียนกฎใหม่ไว้ข้างบนแล้วคิดว่าติด */
     .pv-foot{font-size:9px; margin-top:7px;}
+    .pv-valuables{font-size:12px; line-height:1.3; margin-top:6px;}
+    .pv-sign-ack{font-size:9.5px;}
   }
 
   /* =========================================================================
@@ -24579,7 +24616,8 @@ function pvSignBoxHtml(job, role, label, opts){
       ${sig ? `<img class="pv-sign-img" src="${escapeAttr(safeImgSrc(sig))}" alt="ลายเซ็น ${escapeAttr(label)}">`
             : word ? '<span class="pv-sign-done">เซ็นแล้ว</span>' : ''}
     </span>
-    <div class="pv-sign-label">${escapeHtml(label)}</div>
+    <div class="pv-sign-label">${escapeHtml(label)}</div>${role === 'customerAck' ? `
+    <div class="pv-sign-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div>` : ''}
   </div>`;
 }
 
@@ -24633,7 +24671,9 @@ function openSignaturePad(jobId, role, label){
   root.className = 'ui-modal-overlay';
   root.innerHTML = `
     <div class="ui-modal sig-modal" role="dialog" aria-modal="true">
-      <div class="ui-modal-title">เซ็นชื่อ — ${escapeHtml(label)}</div>
+      <div class="ui-modal-title">เซ็นชื่อ — ${escapeHtml(label)}</div>${role === 'customerAck' ? `
+      <div class="sig-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
+      <div class="sig-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div>` : ''}
       <div class="sig-pad-wrap"><canvas id="sig-canvas" width="520" height="220"></canvas></div>
       <p class="muted" style="margin:6px 2px 0; font-size:12px;">ใช้นิ้วหรือเมาส์วาดลายเซ็นในกรอบด้านบน</p>
       <div class="ui-modal-btns" style="margin-top:12px;">
@@ -28984,7 +29024,7 @@ function renderJobPrintPage(job, opts){
       <div class="bl-total">รวมเป็นเงิน <span class="bl-blank"></span> บาท</div>
     </div>
 
-    <div class="pv-foot">* โปรดตรวจสอบและนำสิ่งของมีค่าออกจากรถของท่าน ทางร้านจะไม่รับผิดชอบหากเกิดสูญหาย และ รับทราบเงื่อนไขงานบริการของศูนย์บริการ</div>
+    <div class="pv-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
 
     ${shopCallBlockHtml('cb-wide')}
 
@@ -29047,7 +29087,7 @@ function renderJobEstimateForm(job){
       <div class="bl-total">รวมเป็นเงิน <span class="bl-blank"></span> บาท</div>
     </div>
 
-    <div class="pv-foot">* โปรดตรวจสอบและนำสิ่งของมีค่าออกจากรถของท่าน ทางร้านจะไม่รับผิดชอบหากเกิดสูญหาย และ รับทราบเงื่อนไขงานบริการของศูนย์บริการ</div>
+    <div class="pv-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
 
     ${shopCallBlockHtml('cb-wide')}
 
@@ -36689,11 +36729,12 @@ function renderBlankForm(){
       <span class="bf-note-line"></span>
       <span class="bf-note-line"></span>
 
-      <div class="bf-foot">* หน้านี้สำหรับกรอกด้วยลายมือ ณ จุดรับรถ แล้วนำข้อมูลไปบันทึกเข้าระบบภายหลัง<br>* โปรดตรวจสอบและนำสิ่งของมีค่าออกจากรถของท่าน ทางร้านจะไม่รับผิดชอบหากเกิดสูญหาย และ รับทราบเงื่อนไขงานบริการของศูนย์บริการ</div>
+      <div class="bf-foot">* หน้านี้สำหรับกรอกด้วยลายมือ ณ จุดรับรถ แล้วนำข้อมูลไปบันทึกเข้าระบบภายหลัง</div>
+      <div class="pv-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
 
       <div class="bf-signatures">
         <div class="bf-sign-box"><span class="bf-sign-line"></span><div class="bf-sign-label">เจ้าหน้าที่รับรถ</div></div>
-        <div class="bf-sign-box"><span class="bf-sign-line"></span><div class="bf-sign-label">ลูกค้า (รับทราบ)</div></div>
+        <div class="bf-sign-box"><span class="bf-sign-line"></span><div class="bf-sign-label">ลูกค้า (รับทราบ)</div><div class="pv-sign-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div></div>
       </div>
     </div>
   </div>`;
