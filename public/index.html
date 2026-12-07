@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.8";
+  const APP_VERSION = "6.1.9";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3616,6 +3616,21 @@
                  คำผสม (ตรวจสอบ / ทรัพย์สินมีค่า / เข้ารับบริการ / รับผิดชอบ / สูญหาย / เซ็นรับทราบ / เงื่อนไข / ศูนย์บริการ / หมายเหตุ / ข้างต้น / การให้บริการ / รับทราบ) ห่อ white-space:nowrap ไม่ให้ตัดกลางคำ · ข้อความที่เห็นตรงตามเจ้าของทุกตัวอักษร
               ข้อความคงที่ ไม่มีข้อมูลผู้ใช้แทรก · ใบเสนอราคา (.qt-note / พรีวิว .pv-foot) ไม่แตะ — ยังเป็น "* โปรดตรวจสอบ…" เดิม
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/valuables-notice.guard.js
+     v6.1.9 — ใบเสนอราคา: บรรทัดนำทรัพย์สินมีค่าออกจากรถ ตัวใหญ่ สีแดง + ประโยครับทราบในช่อง "ลูกค้าอนุมัติ" แบบเดียวกับใบรับรถ (2026-12-07) · งาน valuables-notice-quote (docs/specs/valuables-notice-quote.md)
+              1. ใบเสนอราคา (renderJobQuotePage + ภาพ LINE ที่สร้างจากฟังก์ชันเดียวกัน): บรรทัดเทา .qt-note "* โปรดตรวจสอบ…" ในกล่องจำนวนเงินตัวอักษรเอาออก
+                 แทนด้วย <div class="qt-valuables"> เต็มความกว้างใต้กล่องยอดรวม เหนือช่องลายเซ็น — ข้อความเดียวกับใบรับรถ 6.1.8 ทุกตัวอักษร
+                 แดง #c00 หนา ไม่เอียง จอ 15px / พิมพ์ 13px · กล่องจำนวนเงินเป็นตัวอักษรยังอยู่เหมือนเดิม
+              2. ใบพรีวิวรุ่นรถ (renderPreviewPage): .pv-foot เดิมเปลี่ยนเป็น .pv-valuables (สไตล์ 6.1.8) · กล่อง "ลูกค้าอนุมัติ" มี .pv-sign-ack ประโยครับทราบ
+                 container ได้ class pv-quote เพิ่ม เพื่อขยายป้ายลายเซ็น/ประโยครับทราบเฉพาะใบนี้ (ใบรับรถไม่โดน)
+              3. ช่อง "ลูกค้าอนุมัติ" ใบเสนอราคา: .qt-sign-ack ประโยครับทราบใต้เส้นเซ็น (ช่องผู้ตรวจเช็ค / ผู้เสนอราคาไม่มี) · ภาพ LINE ยังขึ้น "เซ็นแล้ว" + ประโยครับทราบ
+              4. ป้ายลายเซ็นใบเสนอราคา .qt-sign-title 11.5 → 15px (+30%) · พรีวิว .pv-quote .pv-sign-label 11.5 → 15px จอ / 10 → 13px พิมพ์
+                 (รอบ 2 เจ้าของดูพรีวิว — QAC9/QAC10) ช่องลายเซ็นใบเสนอราคา 3 ช่องเส้นเซ็นสูงเท่ากัน ต่ำลง (ที่เขียน 34 → 44px)
+                 ทุกช่องเว้นที่ใต้เส้นเท่ากัน · ประโยครับทราบวางในที่ว่างนั้นของช่อง "ลูกค้าอนุมัติ" (absolute) ช่องลูกค้าจึงไม่สูงกว่าช่องเจ้าหน้าที่
+                 ประโยครับทราบเล็กลง เทาเข้ม จัดกลาง ≤ 3 บรรทัด: จอ 11px / พิมพ์ 10.5px (ใบเสนอราคา + พรีวิว .pv-quote)
+              5. แป้นเซ็น customerApprove (openSignaturePad): โชว์บรรทัดแดง + ประโยครับทราบก่อนเซ็น เหมือน customerAck · แป้นผู้ตรวจเช็ค/ผู้เสนอราคาไม่เปลี่ยน
+              ข้อความคงที่ ไม่มีข้อมูลผู้ใช้แทรก · คำผสมห่อ white-space:nowrap แบบ 6.1.8 · ใบรับรถ A/B/C + ภาพ LINE ใบรับรถไม่เปลี่ยนทุกไบต์
+              ยาว 10 รายการ/หน้าเดิม ล้น A4 เมื่อไหร่ autoFitPrintPages ย่อให้เอง · printJobQuote / renderJobPrintPage ไม่แตะ
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/valuables-notice-quote.guard.js
               -->
 
 
@@ -6389,6 +6404,9 @@
   .sig-valuables{font-size:15px; color:#c00; font-weight:700; font-style:normal; line-height:1.35; margin:0 2px 6px;}
   .sig-ack{font-size:13.5px; font-weight:600; margin:0 2px 8px;}
   html[data-mode="dark"] .sig-valuables{color:#ff4d4d;}
+  /* v6.1.9 — ใบพรีวิวรุ่นรถ (renderPreviewPage .pv-quote): ป้ายลายเซ็น 11.5 → 15px · ประโยครับทราบใหญ่ขึ้น (ใบรับรถไม่มี .pv-quote) */
+  .pv-quote .pv-sign-label{font-size:15px; color:#1b1f24; font-weight:700;}
+  .pv-quote .pv-sign-ack{font-size:11px; color:#4a4f55; line-height:1.3; margin-top:3px;}
   .pv-section-title{font-weight:700; font-size:14px; margin:14px 0 8px;}
   .pv-value{font-weight:600; min-width:0; overflow-wrap:anywhere;}
   .pv-tags{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px;}
@@ -6803,7 +6821,16 @@
   .qt-tot-row.qt-tot-grand *, html[data-mode="dark"] .qt-tot-row.qt-tot-grand *{ color:#fff; }
   .qt-signs{ display:flex; gap:14px; margin-top:22px; }
   .qt-sign{ flex:1 1 0; border:1px solid #dde5e0; border-radius:4px; padding:10px 12px 12px; }
-  .qt-sign-title{ font-size:11.5px; font-weight:700; color:#0f8a4a !important; margin-bottom:6px; }
+  /* v6.1.9 — ป้ายลายเซ็นใบเสนอราคา 11.5 → 15px (+30% แบบใบรับรถ 6.1.8) */
+  .qt-sign-title{ font-size:15px; font-weight:700; color:#0f8a4a !important; margin-bottom:6px; }
+  /* v6.1.9 — ใบเสนอราคา: บรรทัดของมีค่า แดง หนา ไม่เอียง + ประโยครับทราบในช่อง "ลูกค้าอนุมัติ" (ชนะ .qt-page *{color:inherit} ด้วย 0,2,0) */
+  .qt-page .qt-valuables{ font-size:15px; color:#c00; font-weight:700; font-style:normal; line-height:1.35; margin-top:10px; }
+  /* รอบ 2 (QAC9/QAC10): เส้นเซ็นทั้ง 3 ช่องสูงเท่ากันและต่ำลง · ที่ใต้เส้นสำรองเท่ากันทุกช่อง (padding-bottom)
+     ประโยครับทราบวางทับที่สำรองนั้นแบบ absolute — ช่องลูกค้าไม่สูงกว่าช่องเจ้าหน้าที่ · ที่ว่าง 3 บรรทัดของ 11px×1.3 */
+  .qt-page .qt-sign{ position:relative; padding-bottom:56px; }
+  .qt-page .qt-sign-line{ height:44px; }
+  .qt-page .qt-sign-ack{ position:absolute; left:8px; right:8px; bottom:7px; margin:0;
+    font-size:11px; color:#4a4f55; font-weight:600; line-height:1.3; text-align:center; }
   .qt-sign-img{ display:block; height:44px; margin:2px 0 0; object-fit:contain; }
   .qt-sign-line{ border-bottom:1px dotted #8b9a92; height:34px; }
   /* v4.6.7 — ภาพใบเสนอราคาที่เก็บให้ Bot: ช่องที่เซ็นแล้วขึ้นคำนี้แทนลายเส้น (ใบพิมพ์ไม่มี) */
@@ -7190,6 +7217,9 @@
     table.qt-table tr{ page-break-inside:avoid; break-inside:avoid; }
     .qt-bottom, .qt-signs{ page-break-inside:avoid; break-inside:avoid; }
     .qt-signs{ margin-top:16px; }
+    /* v6.1.9 — บรรทัดแดง ≥ 12px · ประโยครับทราบ ≥ 11.5px บนกระดาษ */
+    .qt-page .qt-valuables{ font-size:13px; line-height:1.3; margin-top:8px; }
+    .qt-page .qt-sign-ack{ font-size:10.5px; }
   }
 
   @media print{
@@ -7379,6 +7409,9 @@
     .pv-foot{font-size:9px; margin-top:7px;}
     .pv-valuables{font-size:12px; line-height:1.3; margin-top:6px;}
     .pv-sign-ack{font-size:9.5px;}
+    /* v6.1.9 — ใบพรีวิวรุ่นรถ: ป้ายลายเซ็น 10 → 13px · ประโยครับทราบ ≥ 11.5px บนกระดาษ */
+    .pv-quote .pv-sign-label{font-size:13px;}
+    .pv-quote .pv-sign-ack{font-size:10.5px;}
   }
 
   /* =========================================================================
@@ -24671,7 +24704,7 @@ function openSignaturePad(jobId, role, label){
   root.className = 'ui-modal-overlay';
   root.innerHTML = `
     <div class="ui-modal sig-modal" role="dialog" aria-modal="true">
-      <div class="ui-modal-title">เซ็นชื่อ — ${escapeHtml(label)}</div>${role === 'customerAck' ? `
+      <div class="ui-modal-title">เซ็นชื่อ — ${escapeHtml(label)}</div>${(role === 'customerAck' || role === 'customerApprove') ? `
       <div class="sig-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
       <div class="sig-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div>` : ''}
       <div class="sig-pad-wrap"><canvas id="sig-canvas" width="520" height="220"></canvas></div>
@@ -29242,7 +29275,8 @@ function renderJobQuotePage(job, opts){
     return `<div class="qt-sign">
       <div class="qt-sign-title">${escapeHtml(title)}</div>
       ${sig ? `<img class="qt-sign-img" src="${escapeAttr(safeImgSrc(sig))}" alt="">`
-            : word ? `<div class="qt-sign-line qt-sign-done">เซ็นแล้ว</div>` : `<div class="qt-sign-line"></div>`}
+            : word ? `<div class="qt-sign-line qt-sign-done">เซ็นแล้ว</div>` : `<div class="qt-sign-line"></div>`}${role === 'customerApprove' ? `
+      <div class="qt-sign-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div>` : ''}
     </div>`;
   };
 
@@ -29312,7 +29346,6 @@ function renderJobQuotePage(job, opts){
         <div class="qt-words">
           <div class="qt-words-label">จำนวนเงินรวมทั้งสิ้น (ตัวอักษร)</div>
           <div class="qt-words-val">( ${escapeHtml(bahtText(grandTotal))} )</div>
-          <div class="qt-note">* โปรดตรวจสอบและนำสิ่งของมีค่าออกจากรถของท่าน ทางร้านจะไม่รับผิดชอบหากเกิดสูญหาย และ รับทราบเงื่อนไขงานบริการของศูนย์บริการ</div>
         </div>
         <div class="qt-totals">
           ${totRow(discountAmt > 0 ? 'ยอดรวมอะไหล่' : 'รวมเป็นเงิน', fmtMoney(total))}
@@ -29320,6 +29353,9 @@ function renderJobQuotePage(job, opts){
           ${totRow('ยอดสุทธิที่ต้องชำระ', fmtMoney(grandTotal), 'qt-tot-grand')}
         </div>
       </div>
+
+      <!-- v6.1.9 — บรรทัดของมีค่าแบบใบรับรถ 6.1.8 (ข้อความคงที่) -->
+      <div class="qt-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>
 
       <div class="qt-signs">
         ${signBox('inspector', 'ผู้ตรวจเช็ค')}
@@ -36513,7 +36549,7 @@ function fmtBaht(n){ return fmtMoney(n); }
 
 function renderPreviewPage(model){
   const s = state.shop;
-  let html = `<div class="preview-page">
+  let html = `<div class="preview-page pv-quote">
     <div class="pv-banner">
       <div class="pv-banner-main">
         <div class="pv-title">${escapeHtml(s.name)}</div>
@@ -36612,12 +36648,12 @@ function renderPreviewPage(model){
     html += `</div>`;
   }
 
-  html += `<div class="pv-foot">* โปรดตรวจสอบและนำสิ่งของมีค่าออกจากรถของท่าน ทางร้านจะไม่รับผิดชอบหากเกิดสูญหาย และ รับทราบเงื่อนไขงานบริการของศูนย์บริการ</div>`;
+  html += `<div class="pv-valuables">* <span style="white-space:nowrap">หมายเหตุ</span>: ลูกค้ากรุณา<span style="white-space:nowrap">ตรวจสอบ</span>และนำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถก่อนส่งมอบรถ<span style="white-space:nowrap">เข้ารับบริการ</span> ทางร้านไม่<span style="white-space:nowrap">รับผิดชอบ</span>กรณี<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ที่ทิ้งไว้ในรถ<span style="white-space:nowrap">สูญหาย</span> และ<span style="white-space:nowrap">เซ็นรับทราบ</span><span style="white-space:nowrap">เงื่อนไข</span>งานบริการของ<span style="white-space:nowrap">ศูนย์บริการ</span></div>`;
 
   html += `<div class="pv-signatures">
     <div class="pv-sign-box"><span class="pv-sign-line"></span><div class="pv-sign-label">เจ้าหน้าที่รับรถ</div></div>
     <div class="pv-sign-box"><span class="pv-sign-line"></span><div class="pv-sign-label">เจ้าหน้าที่เสนอราคา</div></div>
-    <div class="pv-sign-box"><span class="pv-sign-line"></span><div class="pv-sign-label">ลูกค้าอนุมัติ</div></div>
+    <div class="pv-sign-box"><span class="pv-sign-line"></span><div class="pv-sign-label">ลูกค้าอนุมัติ</div><div class="pv-sign-ack">ข้าพเจ้าได้นำ<span style="white-space:nowrap">ทรัพย์สินมีค่า</span>ออกจากรถแล้ว และได้อ่านและ<span style="white-space:nowrap">รับทราบ</span><span style="white-space:nowrap">หมายเหตุ</span><span style="white-space:nowrap">ข้างต้น</span> รวมถึง<span style="white-space:nowrap">เงื่อนไข</span><span style="white-space:nowrap">การให้บริการ</span>ของ<span style="white-space:nowrap">ศูนย์บริการ</span>แล้ว</div></div>
   </div>`;
 
   html += `</div></div>`;
