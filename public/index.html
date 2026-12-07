@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.6";
+  const APP_VERSION = "6.1.7";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3582,6 +3582,22 @@
               ไม่เรียก releaseQueueNo · ไม่ทำ lastTok / switchBranch รอ (PM) · เลขใบงานซ้ำ = งานแยก
               6. หน้ารับรถ: ซ่อนปุ่มแชทลอย (.chat-fab) ที่ทับปลายปุ่ม "รับรถด้วยคิว 999" บนมือถือ (body.ci-tab-on) · หน้าอื่นเปิดแชทได้ตามเดิม
               เทสต์: tests/queue-late-reuse.guard.js · queue-on-save R2-1 เปลี่ยนตามพฤติกรรมใหม่ (เจ้าของ: เลขคิวไม่หายตอนเน็ตช้า)
+     v6.1.7 — เลขใบงานไม่ซ้ำ และตรงกับเลขคิว (2026-12-07) · งาน jobno-unique (docs/specs/jobno-unique.md)
+              ต้นเหตุ (7 ธ.ค. WY คิว 3/4 ได้ WY261207-003 ทั้งคู่): genJobNumber นับ max+1 จาก state.jobs ในเครื่อง
+              ไม่ล็อกข้ามเครื่อง · เลขคิวกับเลขใบงานใช้ตัวนับคนละตัว
+              1. jobNumber = jobNumberPrefix() + YYMMDD ของวันเลขคิว + '-' + คิว 3 หลัก (+ M ถ้าใส่เลขคิวเอง) — แบบ C
+                 วันของคิว: เลขอัตโนมัติ/เลขที่ถือ = h.day ของตัวนับ (useQueueHeld ส่ง opts.queueDay) · ใส่เอง = queueDayKey()
+                 ตอนสร้าง · ตัดจากสตริง 'YYYY-MM-DD' ไม่ผ่าน new Date (UTC) · queueNo ต้องเป็น 1-999 ไม่งั้น throw (เลขที่ถือคืนกลับ)
+              2. ด่านกันชั้นสุดท้าย: เลขนี้มีใน state.jobs แล้ว (รวมถังขยะ) → ต่อท้าย -2, -3 … (มีขอบเขต) ไม่ถาม ไม่บล็อก
+              3. เลขคิดครั้งเดียวตอนสร้างใบ · แก้คิวทีหลังเลขใบงานไม่เปลี่ยน · ใบเก่า (รวมเลขซ้ำ/เพี้ยนของ 7 ธ.ค.) ไม่แตะ
+              4. เลขซ้ำแบบ M (ใส่เองพร้อมกันหลายเครื่องตอนเน็ตล่ม · ใบไม่ถูกลบ) : แถบเตือนบนหน้าใบงาน (role=status)
+                 + ป้าย "เลขซ้ำ" บนการ์ด · แอดมินได้ toast "เปิดใบงาน" ครั้งเดียวต่อเลขต่อเครื่อง (localStorage branchKey)
+                 ไม่ทับ toast "เลิกทำ" ที่กำลังแสดง · อ่านอย่างเดียว ไม่เขียน Firestore/config/settings · ไม่เปลี่ยนเลขให้เอง
+              5. showActionToast(msg, ปุ่ม, fn) ใช้ #undo-toast เดิม · showUndoToast เรียกต่อด้วยปุ่ม "เลิกทำ"
+              6. เลขใบงานในการ์ดรายการงานไม่ตัดบรรทัดที่ขีด (.jn-num nowrap)
+              genJobNumber ยังอยู่แต่ไม่ถูกเรียกตอนสร้างใบ · ไม่มีฟิลด์ใหม่ · ไม่เพิ่ม transaction
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / mergeSnapshotRows / firestore.rules
+              เทสต์: tests/jobno-unique.guard.js · branch M1 / queue-late-reuse R11-1 / queue-on-save M1-1 / gaps S11 ต่อสายใหม่ (QA)
               -->
 
 
@@ -8853,6 +8869,8 @@ html[data-mode="dark"] .ai-book-stat b{color:#8ee5b0;}
 .job-sync-l2{color:var(--text-2); font-size:13px;}
 .job-sync-btns{display:flex; gap:8px; flex-wrap:wrap;}
 .job-sync-tag{border:1px solid var(--hazard); color:var(--text); background:transparent; border-radius:5px; font-size:11px; font-weight:700; padding:0 6px; white-space:nowrap;}
+/* v6.1.7 jobno-unique V4 — เลขใบงานยาวขึ้น (PG261207-016M-2) อย่าให้ตัดบรรทัดที่ขีด ตัดได้ที่ " · " เท่านั้น */
+.jn-num{white-space:nowrap;}
 @media (pointer:coarse){ .job-sync-btns .btn{min-height:44px; min-width:44px;} }
 @media (max-width:600px){ .job-sync-btns{width:100%;} .job-sync-btns .btn{flex:1 1 0;} }
 @media print{ .job-sync-notice, .job-sync-tag{display:none !important;} }
@@ -17995,20 +18013,29 @@ function flashToast(msg){
 // the 1.6s plain toast. Used right after a soft-delete so a mistaken bulk-delete doesn't
 // force a trip to the trash page to fix.
 let undoToastTimer = null;
-function showUndoToast(msg, onUndo){
+function showUndoToast(msg, onUndo){ return showActionToast(msg, 'เลิกทำ', onUndo); }
+/* v6.1.7 jobno-unique V3 — toast เดิม (#undo-toast) แต่ป้ายปุ่มกำหนดได้ · คืน true เมื่อแสดงจริง
+   ข้อความ/ป้ายใส่ผ่าน textContent (ไม่ตีความ HTML) · showUndoToast ตั้งป้ายกลับเป็น "เลิกทำ" ทุกครั้ง */
+function showActionToast(msg, btnLabel, fn){
   const el = document.getElementById('undo-toast');
   const msgEl = document.getElementById('undo-toast-msg');
   const btn = document.getElementById('undo-toast-btn');
-  if(!el || !msgEl || !btn) return;
+  if(!el || !msgEl || !btn) return false;
   clearTimeout(undoToastTimer);
   msgEl.textContent = msg;
+  btn.textContent = btnLabel;
   el.style.display = 'flex';
   btn.onclick = function(){
     el.style.display = 'none';
     clearTimeout(undoToastTimer);
-    if(onUndo) onUndo();
+    if(fn) fn();
   };
   undoToastTimer = setTimeout(() => { el.style.display = 'none'; }, 6000);
+  return true;
+}
+function actionToastShowing(){
+  const el = document.getElementById('undo-toast');
+  return !!el && !!el.style && el.style.display === 'flex';
 }
 
 // Shared restore path for both the single-delete undo and the bulk-delete undo — just a
@@ -18287,6 +18314,7 @@ function deletedJobs(){
 function getModel(id){ return state.models.find(m => m.id === id); }
 
 /* ---------------- Job number ---------------- */
+/* v6.1.7 jobno-unique — ไม่ถูกเรียกตอนสร้างใบงานแล้ว (ดู checkinJobNumber) · เก็บไว้เพราะเทสต์เก่าใช้เป็นค่าเทียบ */
 function genJobNumber(){
   const d = new Date();
   const pad = n => String(n).padStart(2,'0');
@@ -19312,7 +19340,7 @@ function finishCheckinWait(a){
 // สร้างใบด้วยเลขที่ดึงมาแล้ว · R11 — สร้างไม่สำเร็จ = คืนเลขกลับ (ถ้ายังไม่มีใบไหนใช้เลขนี้)
 function useQueueHeld(t, late){
   try{
-    return createCheckinJob(String(t.h.n), false, { late: !!late });
+    return createCheckinJob(String(t.h.n), false, { late: !!late, queueDay: t.h.day });   // v6.1.7 — วันของเลขคิว → เลขใบงาน
   }catch(e){
     if(!queueNoTakenToday(String(t.h.n))) queueLsSet(t.keys.held, JSON.stringify(t.h));
     try{ console.error('[queue] สร้างใบงานไม่สำเร็จ', String((e && (e.code || e.name)) || '')); }catch(x){}
@@ -20399,8 +20427,31 @@ function onCheckinIssueFailed(err){
 
 /* สร้างใบงานจากฟอร์ม หลังได้เลขคิวแล้วเท่านั้น (A9/A10) — ทุกอย่างที่ submitCheckin เดิมทำ
    ย้ายมาอยู่ที่นี่ทั้งก้อน แบบ synchronous: ห้ามแตะ state.customers / vehicle.mileage ก่อนได้เลข
-   (ออกเลขล้ม = ลูกค้า/รถกำพร้า และกด "ลองใหม่" = ลูกค้าซ้ำ) · genJobNumber/createdAt คิดตอนนี้ (C2/E2) */
+   (ออกเลขล้ม = ลูกค้า/รถกำพร้า และกด "ลองใหม่" = ลูกค้าซ้ำ) · เลขใบงาน/createdAt คิดตอนนี้ (C2/E2) */
+/* v6.1.7 jobno-unique — เลขใบงาน = prefix + YYMMDD ของวันเลขคิว + '-' + คิว 3 หลัก (+M ถ้าใส่เอง)
+   คิวอัตโนมัติออกจาก transaction ต่อสาขาต่อวัน จึงไม่ซ้ำข้ามเครื่องโดยไม่ต้องมีตัวนับใหม่
+   - queueDay: วันของตัวนับ (เลขที่ถือ h.day) · ไม่ถูกรูป/ไม่มี = queueDayKey() ตอนนี้ (ทางใส่เอง)
+     ตัดจากสตริง 'YYYY-MM-DD' — ห้าม new Date(day) (แปลงเป็น UTC วันเพี้ยนได้)
+   - ด่านสุดท้าย: เลขนี้มีใน state.jobs แล้ว (รวมใบในถังขยะ) → -2, -3 … · n ใบใช้ได้มากสุด n ค่า
+     ผู้สมัคร n+2 ตัวจึงมีว่างเสมอ (loop มีขอบเขต) · เรียกแบบ synchronous ก่อน state.jobs.push เท่านั้น */
+var CHECKIN_QUEUE_NO_RE = /^[1-9]\d{0,2}$/;
+function checkinJobNumber(queueNo, manual, queueDay){
+  const q = String(queueNo);
+  if(!CHECKIN_QUEUE_NO_RE.test(q)){ const e = new Error('bad queueNo'); e.code = 'bad-queue-no'; throw e; }
+  const d = (typeof queueDay === 'string' && QUEUE_DAY_RE.test(queueDay)) ? queueDay : queueDayKey();
+  const base = jobNumberPrefix() + d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10) + '-' + q.padStart(3, '0') + (manual ? 'M' : '');
+  const used = new Set();
+  state.jobs.forEach(j => { if(j && j.jobNumber) used.add(String(j.jobNumber)); });
+  if(!used.has(base)) return base;
+  const last = state.jobs.length + 2;
+  for(let k = 2; k <= last; k++){
+    if(!used.has(base + '-' + k)) return base + '-' + k;
+  }
+  const e = new Error('no free jobNumber'); e.code = 'jobno-exhausted'; throw e;   // เป็นไปไม่ได้ (ดูคอมเมนต์ด้านบน)
+}
 function createCheckinJob(queueNo, manual, opts){
+  // v6.1.7 — ตรวจเลขคิวก่อนแตะ state ใด ๆ · ผิดรูป = throw (useQueueHeld คืนเลขที่ถือ) ไม่สร้างเลข -NaN
+  if(!CHECKIN_QUEUE_NO_RE.test(String(queueNo))){ const e = new Error('bad queueNo'); e.code = 'bad-queue-no'; throw e; }
   const plate = (view.ci_plateQuery||'').trim().toUpperCase();
   const mileage = (view.ci_mileage||'').toString().trim();
 
@@ -20456,7 +20507,7 @@ function createCheckinJob(queueNo, manual, opts){
 
   const job = {
     id: uid(),
-    jobNumber: genJobNumber(),
+    jobNumber: '',   // v6.1.7 — ใส่ทีหลังด้วย checkinJobNumber ก่อน push ทันที (เงื่อนไข backend 1)
     queueNo: String(queueNo),   // v6.1.5 — ออกตอนบันทึก (หรือใส่เองหลังออกเลขล้ม) จำนวนเต็มฐาน 10 ไม่มีศูนย์นำ
     vehicleId: vehicle.id,
     customerId: customer.id,
@@ -20499,6 +20550,7 @@ function createCheckinJob(queueNo, manual, opts){
   if(qDiag && qDiag.abandoned > 0) job.queueAbandoned = qDiag.abandoned;
   const fullPhotos = view.ci_photos.map(p => p.full).filter(Boolean);
   const coverData = view.ci_photos.length ? (view.ci_photos[0].thumb || view.ci_photos[0].full || '') : '';
+  job.jobNumber = checkinJobNumber(queueNo, !!manual, opts && opts.queueDay);
   state.jobs.push(job);
   if(qDiag) queueLsDel(qKeys.diag);
   saveState(true);
@@ -23353,6 +23405,7 @@ function render(){
   if(view.branchMissing && !currentUser){ renderBranchMissing(); return; }   // จอ E7 ไม่ถูกหน้าล็อกอินกลบ
   if(!currentUser){ renderLogin(); return; }
   if(!dataReady || !state){ renderAuthStatus('กำลังโหลดข้อมูล...'); return; }
+  try{ maybeToastJobNumberDupes(); }catch(e){}   // v6.1.7 jobno-unique V3 — แอดมินเท่านั้น อ่านอย่างเดียว
   // Staff must never land on an admin-only screen (e.g. left open from a previous session).
   if(!canManageCatalog() && ['shop','models','master','pricebook','blankform','users'].includes(view.tab)){
     view.tab = 'joblist';
@@ -23821,6 +23874,7 @@ function renderJobList(){
     }
   }
 
+  const jnDupes = jobNumberDupes();   // v6.1.7 jobno-unique V2 — คิดครั้งเดียวต่อการวาด
   html += `<div class="job-grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr));">`;
   filtered.forEach(job => {
     const v = getVehicle(job.vehicleId) || {};
@@ -23852,7 +23906,7 @@ function renderJobList(){
           </div>
           <div class="meta strong">${escapeHtml(v.brand||'')} ${escapeHtml(v.model||'')}${v.color ? ' · '+escapeHtml(v.color) : ''}</div>
           <div class="meta">${escapeHtml(customerDisplayName(c.name))}</div>
-          <div class="jn mono">${escapeHtml(job.jobNumber)} · ${fmtDT(job.createdAt)}</div>
+          <div class="jn mono"><span class="jn-num">${escapeHtml(job.jobNumber)}</span> · ${fmtDT(job.createdAt)}${jnDupes.has(job.jobNumber) ? ' <span class="job-sync-tag">เลขซ้ำ</span>' : ''}</div>
         </div>
         <span class="badge ${st.cls}">${escapeHtml(st.label)}</span>
       </div>
@@ -27364,6 +27418,70 @@ function partsSyncTagHtml(jobId, rowId){
   return '';
 }
 
+/* v6.1.7 jobno-unique R6 — เลขใบงานซ้ำหลังซิงก์ (ที่เจ้าของยอมรับ: หลายเครื่องเน็ตล่มพิมพ์คิวเดียวกันเอง)
+   อ่านอย่างเดียวจาก state.jobs ในเครื่อง · ไม่เขียน Firestore/config/settings · ไม่เปลี่ยนเลขให้เอง (Q2/Q3)
+   นับเฉพาะรูป M (ไม่มีรุ่นก่อน 6.1.7 ออกเลขแบบนี้ ใบเก่าที่ซ้ำ เช่น WY261207-003 จึงไม่ขึ้น) และใบที่ไม่ถูกลบ */
+var JOBNO_MANUAL_RE = /^[A-Z]{2}\d{6}-\d{3}M(-\d+)?$/;
+function jobNumberDupes(){
+  const by = new Map();
+  ((state && state.jobs) || []).forEach(j => {
+    if(!j || j.deletedAt) return;
+    const jn = String(j.jobNumber || '');
+    if(!JOBNO_MANUAL_RE.test(jn)) return;
+    if(!by.has(jn)) by.set(jn, []);
+    by.get(jn).push(j);
+  });
+  const out = new Map();
+  by.forEach((rows, jn) => { if(rows.length > 1) out.set(jn, rows); });
+  return out;
+}
+// V1 — แถบใต้หัวหน้าใบงาน (ทุกคน) · ไม่มีปุ่ม · role=status · พิมพ์ไม่ออก (.job-sync-notice ซ่อนใน @media print)
+function jobNumberDupeNoticeHtml(job){
+  if(!job || job.deletedAt || !dataReady) return '';
+  const rows = jobNumberDupes().get(String(job.jobNumber || ''));
+  if(!rows) return '';
+  const others = rows.filter(j => j.id !== job.id)
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  if(!others.length) return '';
+  const o = others[0];
+  const plate = String((getVehicle(o.vehicleId) || {}).plate || '').trim();
+  const q = String(o.queueNo || '').trim();
+  let l1;
+  if(!plate && !q) l1 = 'เลขใบงานซ้ำกับอีก ' + others.length + ' ใบ';
+  else {
+    l1 = 'เลขใบงานซ้ำกับ ' + [plate, q ? 'คิว ' + q : ''].filter(Boolean).join(' · ');
+    if(others.length > 1) l1 += ' และอีก ' + (others.length - 1) + ' ใบ';
+  }
+  const l2 = isAdmin() ? 'ใบที่พิมพ์ไปแล้วไม่ต้องแก้ · แยกใบด้วยทะเบียนและคิว'
+                       : 'แจ้งแอดมิน · ดูทะเบียนให้ตรงก่อนพิมพ์หรือส่งใบ';
+  return `<div class="job-sync-notice no-print"><div class="job-sync-row" role="status"><span class="job-sync-ic">${icon('bell',15)}</span>
+      <div class="job-sync-text">
+        <div class="job-sync-l1">${escapeHtml(l1)}</div>
+        <div class="job-sync-l2">${escapeHtml(l2)}</div>
+      </div>
+    </div></div>`;
+}
+// V3 — แอดมินเท่านั้น ครั้งเดียวต่อเลขต่อเครื่อง (localStorage ผ่าน branchKey · จดหลังแสดงจริงเท่านั้น)
+//       ไม่ทับ toast "เลิกทำ" ที่กำลังแสดง — รอ render รอบถัดไป
+var JOBNO_DUPE_TOLD_KEY = 'gsms-jobno-dupe-told';
+function maybeToastJobNumberDupes(){
+  if(!isAdmin() || !dataReady || actionToastShowing()) return;
+  const dupes = jobNumberDupes();
+  if(!dupes.size) return;
+  const key = branchKey(JOBNO_DUPE_TOLD_KEY);
+  let told = [];
+  try{ told = JSON.parse(localStorage.getItem(key) || '[]'); }catch(e){ told = []; }
+  if(!Array.isArray(told)) told = [];
+  const fresh = [];
+  dupes.forEach((rows, jn) => { if(told.indexOf(jn) < 0) fresh.push(jn); });
+  if(!fresh.length) return;
+  const jn = fresh[0];
+  const newest = dupes.get(jn).slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+  const newestId = newest.id;
+  const msg = 'เลขใบงานซ้ำ ' + jn + (fresh.length > 1 ? ' และอีก ' + (fresh.length - 1) + ' เลข' : '');
+  if(!showActionToast(msg, 'เปิดใบงาน', () => openJob(newestId))) return;
+  try{ localStorage.setItem(key, JSON.stringify(told.concat(fresh).slice(-200))); }catch(e){}
+}
 function jobSyncNoticeHtml(job){
   if(!job) return '';
   if(job.deletedAt){ if(view.partsSyncNotice) delete view.partsSyncNotice[job.id]; return ''; }
@@ -27470,7 +27588,7 @@ function renderCheckinQueueBanner(job){
         <span class="qi-num">${escapeHtml(String(job.queueNo || '-'))}</span>
         ${b.manual ? '<span class="qi-manual">ใส่เอง</span>' : ''}
       </div>
-      <div class="qi-job">ใบงาน ${escapeHtml(String(job.jobNumber || ''))}</div>
+      <div class="qi-job">ใบงาน <span class="jn-num">${escapeHtml(String(job.jobNumber || ''))}</span></div>
     </div>
     <div class="qi-btns">
       <button type="button" class="btn small qi-print" onclick="printJobCheckin(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบรับรถ</button>
@@ -27495,7 +27613,7 @@ function renderJobDetail(jobId){
       <button class="btn secondary small" onclick="printJobCheckin(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบรับรถ</button>
       <button class="btn secondary small" onclick="printJobQuote(${escapeAttr(JSON.stringify(String(job.id)))})">${icon('printer',13)} พิมพ์ใบเสนอราคา</button>
     </div>
-  </div>${renderCheckinQueueBanner(job)}${printCaptureWarnHtml(job.id)}${jobSyncNoticeHtml(job)}`;
+  </div>${renderCheckinQueueBanner(job)}${printCaptureWarnHtml(job.id)}${jobSyncNoticeHtml(job)}${jobNumberDupeNoticeHtml(job)}`;
 
   if(view.je_editing && view.je_jobId === jobId){
     html += renderJobEditForm(job);
@@ -28777,7 +28895,7 @@ function renderJobFormHeader(job, docTitle, subLine){
           <span class="pv-title">${escapeHtml(s.name)}</span>
           <span class="pv-title-sub">${escapeHtml(s.sub)}</span>
         </div>
-        <div class="pv-doc-title">${escapeHtml(docTitle)} — <span class="mono">${escapeHtml(job.jobNumber)}</span></div>
+        <div class="pv-doc-title">${escapeHtml(docTitle)} — <span class="mono jn-num">${escapeHtml(job.jobNumber)}</span></div>
         <div class="pv-phone">เบอร์ติดต่อ : ${shopPhoneList().map(escapeHtml).join('  ·  ')}<span class="pv-sub-tail">· ${escapeHtml(s.site)}${s.line ? '  ·  Line: '+escapeHtml(s.line) : ''}</span></div>
       </div>
       <div class="pv-queue-box">
