@@ -9,6 +9,7 @@
 'use strict';
 const F = require('./approvalFormat.js');
 const { fmtThaiTime } = require('./dates.js');
+const { CLAIM, approvedAmt } = require('./approvalFlex.js');
 
 const LEDGER_MAX_JOBS = 500;
 const ENTRY_FIELDS = ['ar', 'amt', 'kind', 'bad', 'del', 'at'];
@@ -83,18 +84,29 @@ function markSent(ledger, jobIds, nowIso){
   return x;
 }
 
-function noPriceTail(n){ return n ? ' · ยังไม่ใส่ราคา ' + n + ' คัน' : ''; }
+// jobId ของใบอนุมัติยอด 0 (kind n = เคลม) ในสมุด · กติกาเดียวกับ noPrice ของ ledgerTotals · เรียงตาม at เก่า -> ใหม่
+function claimJobIds(ledger){
+  const jobs = (ledger && ledger.jobs) || {};
+  return Object.keys(jobs).filter(id => { const e = jobs[id]; return e && e.ar === 'approved' && !e.del && e.kind === 'n'; })
+    .sort((a, b) => (Date.parse(jobs[a].at) - Date.parse(jobs[b].at)) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function claimTail(n){ return n ? ' · ' + CLAIM + ' ' + n + ' คัน' : ''; }
 
 // MSG-A (UX U3) · branchName ไม่มีคำว่า "สาขา" · {B} = cars.length + more
+// = ข้อความ fallback ของการ์ด A (approvalFlex.buildDigestFlex) · ใบอนุมัติยอด 0 = "เคลม (ไม่มีค่าใช้จ่าย)"
 function buildDigestText(o, S){
   const t = o.totals, more = o.more > 0 ? o.more : 0;
   const lines = [
     'สาขา' + o.branchName + ' · อนุมัติเพิ่ม ' + (o.cars.length + more) + ' คัน',
     'ตอนนี้ ' + fmtThaiTime(o.now.toISOString()) + ' · ยอดอนุมัติวันนี้ ' + F.fmtBaht(t.total, S) +
-      ' (' + t.count + ' คัน' + noPriceTail(t.noPrice) + ')'
+      ' (' + t.count + ' คัน' + claimTail(t.noPrice) + ')'
   ];
-  o.cars.forEach(c => lines.push('- ' + F.fmtCar(c) + ' · ' + F.fmtModel(c) + ' · ' + F.fmtAmt(c, S)));
+  o.cars.forEach(c => lines.push('- ' + F.fmtCar(c) + ' · ' + F.fmtModel(c) + ' · ' + approvedAmt(c, S)));
   if(more) lines.push('\u2026และอีก ' + more + ' คัน');
+  if(o.all !== undefined){   // Σ ทุกสาขา (line-flex-summary 4.4) · null = อ่านไม่ได้ -> ห้ามแสดงตัวเลขที่ไม่ครบ
+    lines.push(o.all ? 'รวมทุกสาขาวันนี้ ' + F.fmtBaht(o.all.total, S) + ' (' + o.all.count + ' คัน)' : 'รวมทุกสาขา: อ่านยอดไม่ได้');
+  }
   return lines.join('\n');
 }
 
@@ -110,4 +122,4 @@ function packTexts(texts){
   return out.slice(0, MAX_MESSAGES).map(t => ({ type: 'text', text: t.slice(0, LINE_TEXT_MAX) }));
 }
 
-module.exports = { emptyLedger, applyEntry, ledgerTotals, isDue, markSent, buildDigestText, packTexts };
+module.exports = { emptyLedger, applyEntry, ledgerTotals, claimJobIds, isDue, markSent, buildDigestText, packTexts };

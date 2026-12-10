@@ -7,6 +7,8 @@
 //  - ห้ามเรียก createApprovalBot / evening() / sendDigest() (TB4)
 //  - query รถค้าง .limit(MAX_ROWS + 1) ในตัว query (ไม่ใช่ slice ทีหลัง) แล้วตัดที่ MAX_ROWS (TB4)
 //  - ข้อความมีแค่ชื่อสาขา (จากค่าตั้ง) + ตัวเลข · ห้ามต่อค่าจากใบงาน (ทะเบียน / รุ่น / ชื่อ / เลขงาน) เข้าข้อความ (U6)
+//  - buildTotalText() = ข้อความ fallback ของการ์ด !ยอด (approvalFlex.buildTotalFlex · line-flex-summary) · แถวศูนย์ไม่แสดง
+//    ใบอนุมัติยอด 0 = "เคลม (ไม่มีค่าใช้จ่าย)" · ยังไม่เสนอราคา = ช่วง 7 วันจาก carryOver · ไม่มีแถวเตือนใบค้าง
 'use strict';
 const C = require('./approvalCore.js');
 const D = require('./approvalDigest.js');
@@ -14,6 +16,7 @@ const V = require('./eveningSummary.js');
 const F = require('./approvalFormat.js');
 const { branchName } = require('./approvalConfig.js');
 const { fmtThaiTime } = require('./dates.js');
+const { CLAIM, notQuotedShort, sumNotQuoted } = require('./approvalFlex.js');
 
 const CARRY_STATUSES = ['quoted', 'received', 'inspecting'];   // = CARRY_STATUSES ของ approvalBot.evening()
 const MAX_ROWS = 2000;                                          // = EVENING_MAX_ROWS ของ approvalBot.evening()
@@ -44,14 +47,14 @@ function readTotals(db, branches, dayKey, S){
   });
 }
 
-function noPriceTail(n){ return n ? ' · ยังไม่ใส่ราคา ' + n + ' คัน' : ''; }
+function noPriceTail(n){ return n ? ' · ยังไม่ใส่ราคา ' + n + ' คัน' : ''; }   // รถ quoted (ยังไม่อนุมัติ) เท่านั้น
+function claimTail(n){ return n ? ' · ' + CLAIM + ' ' + n + ' คัน' : ''; }            // ใบอนุมัติยอด 0
 
 // บรรทัด 2–4 ของ U2 (ใช้ทั้งสาขาและส่วนรวม)
 function bodyLines(a, q, R, S){
-  const L = ['อนุมัติแล้ว ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน' + noPriceTail(a.noPrice) + ')'];
-  L.push(q.count ? 'ยังไม่อนุมัติ ' + F.fmtBaht(q.total, S) + ' (' + q.count + ' คัน' + noPriceTail(q.noPrice) + ')'
-                 : 'ยังไม่อนุมัติ: ไม่มีรถค้าง');
-  if(R) L.push('ยังไม่เสนอราคา ' + R + ' คัน');
+  const L = ['อนุมัติแล้ว ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน' + claimTail(a.noPrice) + ')'];
+  if(q.count) L.push('ยังไม่อนุมัติ ' + F.fmtBaht(q.total, S) + ' (' + q.count + ' คัน' + noPriceTail(q.noPrice) + ')');
+  if(R.count) L.push('ยังไม่เสนอราคา ' + notQuotedShort(R));
   return L;
 }
 
@@ -59,17 +62,17 @@ function bodyLines(a, q, R, S){
 function buildTotalText(o, S){
   const today = C.thaiDayKey(o.now);
   const r2 = x => Math.round(x * 100) / 100;
-  const sum = { a: { total: 0, count: 0, noPrice: 0 }, q: { total: 0, count: 0, noPrice: 0 }, R: 0 };
+  const sum = { a: { total: 0, count: 0, noPrice: 0 }, q: { total: 0, count: 0, noPrice: 0 }, R: null };
   const parts = ['ยอด ณ ตอนนี้ ' + F.fmtDateLong(today) + ' · ' + fmtThaiTime(o.now.toISOString())];
   o.sections.forEach(s => {
-    const a = s.approved, q = s.carry.quoted, R = s.carry.notQuoted.count;
+    const a = s.approved, q = s.carry.quoted, R = s.carry.notQuoted;
     sum.a.total += a.total; sum.a.count += a.count; sum.a.noPrice += a.noPrice;
     sum.q.total += q.total; sum.q.count += q.count; sum.q.noPrice += q.noPrice;
-    sum.R += R;
     const head = 'สาขา' + branchName(s.b);
-    parts.push(!a.count && !q.count && !R ? head + '\nวันนี้ยังไม่มีอนุมัติ · ไม่มีรถค้าง'
+    parts.push(!a.count && !q.count && !R.count ? head + '\nไม่มีรายการวันนี้'
                                           : [head].concat(bodyLines(a, q, R, S)).join('\n'));
   });
+  sum.R = sumNotQuoted(o.sections.map(s => s.carry.notQuoted));
   sum.a.total = r2(sum.a.total); sum.q.total = r2(sum.q.total);
   parts.push(['รวม ' + o.sections.length + ' สาขา'].concat(bodyLines(sum.a, sum.q, sum.R, S)).join('\n'));
   if(o.truncated) parts.push('※ รถค้างเกิน 2,000 คัน ตัวเลขอาจไม่ครบ');

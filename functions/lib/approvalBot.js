@@ -10,13 +10,17 @@
 //  - at-most-once: mark sent แล้ว push ล้ม = ไม่คืน (AC-30) · 429 -> ธง apprQuota_{YYYYMM} หยุดทั้งเดือน (AC-31)
 //  - Firestore ล้ม / ช้าเกิน dbTimeoutMs -> ไม่ส่งข้อความที่ยอดไม่ครบ (AC-32)
 //  - ไม่ throw ทุกกรณี (trigger / schedule ตั้งไม่ retry)
-//  - log ช่องเดียว 'lineApproval' { step, branch?, jobId?, n?, cars?, ms?, code?, at?, gid4? }
+//  - MSG-A / MSG-B เป็นการ์ด Flex (line-flex-summary) · ตรวจด้วย approvalFlex.validateFlexMessage ก่อน push (FS2)
+//    ไม่ผ่าน / throw / เกินเพดานหลังลดรายการ = ส่ง text เดิมแทน 1 ชุด · flex ได้ line-400 = push ซ้ำเป็น text 1 ครั้ง (FB6)
+//  - log ช่องเดียว 'lineApproval' { step, branch?, jobId?, n?, cars?, ms?, code?, at?, gid4?, fmt?, why? }
 //    ห้าม token / groupId เต็ม / เนื้อข้อความ / ทะเบียน / รุ่น / ยอดเงิน / ชื่อ / เบอร์ / err.message ดิบ (S-9)
 'use strict';
 const C = require('./approvalCore.js');
 const D = require('./approvalDigest.js');
 const V = require('./eveningSummary.js');
 const { branchName } = require('./approvalConfig.js');
+const F = require('./approvalFormat.js');
+const X = require('./approvalFlex.js');
 
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
@@ -27,6 +31,9 @@ const EVENING_MAX_ROWS = 2000;                // กันหมดเวลา 
 const CARRY_STATUSES = ['quoted', 'received', 'inspecting'];
 const JOB_CAR_FIELDS = ['queueNo', 'jobNumber', 'vehicleId'];
 const VEHICLE_FIELDS = ['plate', 'brand', 'model'];
+// ขั้นลดขนาดการ์ดก่อนตกไป text (FB5): รถ 5 -> 3 -> 0 · ทะเบียนรถเคลม 5 -> 0
+const DIGEST_STEPS = [{ list: 5, plates: 5 }, { list: 3, plates: 5 }, { list: 0, plates: 5 }, { list: 0, plates: 0 }];
+const EVENING_STEPS = DIGEST_STEPS;
 
 function errCode(e){
   const c = e && e.code;
@@ -176,11 +183,33 @@ function createApprovalBot(deps){
     return cars;
   }
 
+  // ---------------------------------------------------------------- การ์ด Flex หรือ text (line-flex-summary FS2 / FB5 / LF9 / LF10)
+  // steps = ตัวประกอบการ์ดทีละขั้น (เต็ม -> ลดรายการ) · ตรวจด้วยตัวตรวจเดียวกับ pusher ก่อนเรียก push
+  // ไม่ผ่าน / throw / เกินเพดาน = ส่ง text เดิม 1 ชุด (ห้ามส่งทั้งสองแบบ) · รอบนี้ไม่หาย
+  // -> { messages, fmt: 'flex'|'text', why?, text }
+  function chooseMessages(steps, textMsgs){
+    const p = X.pickFlex(steps, X.validateFlexMessage);
+    if(p.message) return { messages: [p.message], fmt: 'flex', text: textMsgs };
+    return { messages: textMsgs, fmt: 'text', why: p.why, text: textMsgs };
+  }
+
   // ---------------------------------------------------------------- ผลของ push (ข้อ 8.1)
-  async function pushMessages(messages, n, sentBranches, nCars, t0){
+  // flex ที่ LINE ไม่ได้ส่ง (line-400 / ตัวส่งปฏิเสธก่อน fetch) -> push ซ้ำ 1 ครั้งเป็น text (FB6 · retry key ใหม่ · cap ไม่นับเพิ่ม)
+  // 429 / error อื่น = ไม่ส่งซ้ำ (at-most-once เดิม)
+  async function pushMessages(pick, n, sentBranches, nCars, t0){
+    let fmt = pick.fmt, retried = null;
     try {
-      await pusher.push(messages);
-      L('sent', { n: sentBranches.length, cars: nCars, ms: Date.now() - t0, gid4: gid4() });
+      try { await pusher.push(pick.messages); }
+      catch(e){
+        const c = errCode(e);
+        if(fmt !== 'flex' || (c !== 'line-400' && c !== 'line-bad-message')) throw e;
+        fmt = 'text'; retried = c;
+        await pusher.push(pick.text);
+      }
+      const info = { n: sentBranches.length, cars: nCars, ms: Date.now() - t0, gid4: gid4(), fmt };
+      if(retried) info.code = retried;
+      else if(fmt === 'text' && pick.why) info.why = pick.why;
+      L('sent', info);
       return { result: 'sent', branches: sentBranches };
     } catch(e){
       const code = errCode(e);
@@ -188,12 +217,40 @@ function createApprovalBot(deps){
         const mid = C.monthId(n);
         try { await dbq(stateRef('apprQuota_' + mid).create({ at: n.toISOString(), expireAt: monthExpire(mid) })); }
         catch(x){ if(!isAlreadyExists(x)) L('db-error', { code: errCode(x), at: 'quota-flag' }); }
-        L('quota-full', { code });
+        L('quota-full', { code, fmt });
         return { result: 'quota-full', branches: [] };
       }
-      L('push-error', { code });
+      L('push-error', { code, fmt });
       return { result: 'push-error', branches: [] };
     }
+  }
+
+  // ---------------------------------------------------------------- ทะเบียนรถเคลม (ใบอนุมัติยอด 0) ≤ 5 คันต่อสาขา
+  // known = รถที่อ่านแล้วในรอบนี้ { jobId: car } (ไม่อ่านซ้ำ) · อ่านด้วย fieldMask เดิมของ readCars (FS5)
+  async function claimPlates(branch, ids, known){
+    if(!ids || !ids.length) return null;
+    const head = ids.slice(0, X.PLATES_MAX);
+    const miss = head.filter(id => !(known && known[id]));
+    const got = {};
+    if(miss.length){
+      const cars = await readCars(branch, miss.map(id => ({ jobId: id, amt: 0, kind: 'n', bad: false })), true);
+      miss.forEach((id, i) => { got[id] = cars[i]; });
+    }
+    return { list: head.map(id => F.fmtCar((known && known[id]) || got[id])), more: ids.length - head.length };
+  }
+
+  // ---------------------------------------------------------------- Σ ยอดวันนี้ทุกสาขาในค่าตั้ง (การ์ด A "รวมทุกสาขาวันนี้" · 4.4 / FB9)
+  // สาขาที่ส่งรอบนี้ใช้ totals จาก transaction · สาขาอื่นอ่านสมุดแบบ get ธรรมดา (ห้ามเขียน / markSent)
+  // อ่านล้ม = null ("อ่านยอดไม่ได้") ไม่ยกเลิกการส่ง เพราะ mark ไปแล้ว · ไม่ throw
+  async function allBranchTotals(day, picked){
+    const others = branches.filter(b => !picked.some(p => p.b === b));
+    let snaps;
+    try { snaps = await dbq(Promise.all(others.map(b => stateRef(ledgerId(b, day)).get()))); }
+    catch(e){ L('db-error', { code: errCode(e), at: 'all' }); return null; }
+    let total = 0, count = 0;
+    picked.forEach(p => { total += p.totals.total; count += p.totals.count; });
+    snaps.forEach(s => { const t = D.ledgerTotals(s && s.exists ? s.data() : null); total += t.total; count += t.count; });
+    return { total: Math.round(total * 100) / 100, count };
   }
 
   // ---------------------------------------------------------------- MSG-A ของสาขาที่ครบรอบ (รวมเป็น push เดียว)
@@ -226,7 +283,7 @@ function createApprovalBot(deps){
     try {
       for(const b of due){
         const ref = stateRef(ledgerId(b, day));
-        const totals = await dbq(db.runTransaction(async tx => {
+        const got = await dbq(db.runTransaction(async tx => {
           const s = await tx.get(ref);
           if(!s.exists) return null;
           const led = s.data();
@@ -234,22 +291,29 @@ function createApprovalBot(deps){
           const t = D.ledgerTotals(led);
           if(!t.pending.length) return null;
           tx.set(ref, Object.assign(D.markSent(led, t.pending.map(p => p.jobId), nIso), { updatedAt: nIso, expireAt: dayExpire(day) }));
-          return t;
+          return { totals: t, claims: D.claimJobIds(led) };
         }));
-        if(totals) picked.push({ b, totals });
+        if(got) picked.push({ b, totals: got.totals, claims: got.claims });
       }
     } catch(e){ L('db-error', { code: errCode(e), at: 'mark' }); return { result: 'db-error', branches: [] }; }
     if(!picked.length) return { result: 'nothing-left', branches: [] };
 
-    const texts = [];
+    const all = await allBranchTotals(day, picked);
+    const texts = [], sections = [];
     let nCars = 0;
-    for(const { b, totals } of picked){
-      const shown = await readCars(b, totals.pending.slice(0, CARS_PER_SECTION)
-        .map(p => ({ jobId: p.jobId, amt: p.amt, kind: p.kind, bad: p.bad })), true);
+    for(const { b, totals, claims } of picked){
+      const rows = totals.pending.slice(0, CARS_PER_SECTION);
+      const shown = await readCars(b, rows.map(p => ({ jobId: p.jobId, amt: p.amt, kind: p.kind, bad: p.bad })), true);
+      const known = {};
+      rows.forEach((p, i) => { known[p.jobId] = shown[i]; });
       nCars += totals.pending.length;
-      texts.push(D.buildDigestText({ branchName: branchName(b), now: n, totals, cars: shown, more: totals.pending.length - shown.length }, S));
+      const sec = { branchName: branchName(b), now: n, totals, cars: shown, more: totals.pending.length - shown.length, all,
+        claimPlates: await claimPlates(b, claims, known) };
+      sections.push(sec);
+      texts.push(D.buildDigestText(sec, S));
     }
-    return pushMessages(D.packTexts(texts), n, picked.map(p => p.b), nCars, t0);
+    const steps = DIGEST_STEPS.map(k => () => X.buildDigestFlex({ now: n, sections, all, listMax: k.list, plateMax: k.plates }, S));
+    return pushMessages(chooseMessages(steps, D.packTexts(texts)), n, picked.map(p => p.b), nCars, t0);
   }
 
   async function flush(){
@@ -281,14 +345,14 @@ function createApprovalBot(deps){
           const ref = stateRef(ledgerId(b, day));
           const approved = await dbq(db.runTransaction(async tx => {
             const s = await tx.get(ref);
-            if(!s.exists) return D.ledgerTotals(D.emptyLedger(b, day));
+            if(!s.exists) return { t: D.ledgerTotals(D.emptyLedger(b, day)), claims: [] };
             const led = s.data();
             const t = D.ledgerTotals(led);
             // pending ทั้งหมดถือว่าแจ้งแล้วในสรุปเย็น (กัน MSG-A หลงมาหลัง 18:30)
             if(t.pending.length) tx.set(ref, Object.assign(D.markSent(led, t.pending.map(p => p.jobId), nIso), { updatedAt: nIso, expireAt: dayExpire(day) }));
-            return t;
+            return { t, claims: D.claimJobIds(led) };
           }));
-          return { b, carry, approved };
+          return { b, carry, approved: approved.t, claims: approved.claims };
         }));
       } catch(e){
         L('db-error', { code: errCode(e), at: 'evening' });   // สาขาใดล้ม = ไม่ส่งทั้งข้อความ (AC-32)
@@ -299,10 +363,12 @@ function createApprovalBot(deps){
       for(const s of secs){
         const shown = await readCars(s.b, s.carry.quoted.cars.slice(0, CARS_PER_SECTION).map(c => ({
           vehicleId: c.vehicleId, queueNo: c.queueNo, jobNumber: c.jobNumber, amt: c.amt, kind: c.kind, bad: c.bad, inDay: c.inDay })), false);
-        sections.push({ branchName: branchName(s.b), approved: s.approved, carry: s.carry, cars: shown });
+        sections.push({ branchName: branchName(s.b), approved: s.approved, carry: s.carry, cars: shown,
+          claimPlates: await claimPlates(s.b, s.claims, null) });
       }
       const text = V.buildEveningText({ now: n, sections }, S);
-      const r = await pushMessages([{ type: 'text', text }], n, branches, 0, t0);
+      const steps = EVENING_STEPS.map(k => () => X.buildEveningFlex({ now: n, sections, listMax: k.list, plateMax: k.plates }, S));
+      const r = await pushMessages(chooseMessages(steps, [{ type: 'text', text }]), n, branches, 0, t0);
       return { result: r.result };
     } catch(e){
       L('error', { code: errCode(e), at: 'evening' });

@@ -1,0 +1,356 @@
+// การ์ดสรุปยอดแบบ LINE Flex (spec docs/specs/line-flex-summary.md · UX U1..U7 · Security FS1..FS8 · Backend FB1..FB11) · pure
+//
+// ไฟล์นี้มี 2 หน้าที่ (ห้ามมี I/O · ห้าม require firebase-*):
+//  1) validateFlexMessage() — ตัวตรวจ allow-list เพียงชุดเดียว ใช้ร่วมกันทั้งบอท (ก่อน push · FS2) ตัวส่ง push (FB3)
+//     และ !ยอด (ก่อน reply · FB4) · คืน "สำเนาที่ตรวจแล้ว" (deep copy เฉพาะคีย์ที่อนุญาต) หรือ null · ไม่ throw
+//  2) build*Flex() — ประกอบการ์ดจาก "ข้อมูลสาขา" ก้อนเดียวกับข้อความ text (ledgerTotals / carryOver)
+//     ห้ามคิดยอดใหม่ในไฟล์นี้ · เงินทุกตัวผ่าน F.fmtBaht / F.fmtAmt · ค่าที่พนักงานพิมพ์ผ่าน F.fmtCar / F.fmtModel
+//
+// กติกา (ห้ามถอด):
+//  - การ์ดสร้างเป็น object แล้ว JSON.stringify ทีเดียว · ห้ามต่อสตริง JSON (FS4)
+//  - ไม่มี action / uri / url / รูป / ปุ่ม / hero / quickReply / sender (FS1 · ข้อ 6)
+//  - altText = ชื่อสาขา (จากค่าตั้ง) + วันเวลา + จำนวนคัน + ยอดเงินเท่านั้น · ห้ามทะเบียน/รุ่น (FS6 / FB7)
+//  - ใบอนุมัติยอด 0 (kind n) = "เคลม (ไม่มีค่าใช้จ่าย)" ไม่ใช่ "ยังไม่ใส่ราคา" (เจ้าของตัดสินข้อ 2)
+//  - ขนาดนับเป็นไบต์ UTF-8 (FS3): เพดาน LINE bubble 30 KB / message 50 KB · เพดานภายใน 25 / 45 KB (FB5)
+'use strict';
+const F = require('./approvalFormat.js');
+const { fmtThaiTime } = require('./dates.js');
+const { thaiDayKey } = require('./approvalCore.js');
+const { branchName } = require('./approvalConfig.js');
+
+const CLAIM = 'เคลม (ไม่มีค่าใช้จ่าย)';
+const LIMITS = { bubbleLine: 30 * 1024, msgLine: 50 * 1024, bubble: 25 * 1024, msg: 45 * 1024,
+  bubbles: 12, alt: 400, text: 2000, depth: 6 };
+const MAX_BRANCH_BUBBLES = LIMITS.bubbles - 1;          // ใบรวม + 11 สาขา (ข้อ 7)
+const PLATES_MAX = 5;                                   // ทะเบียนรถเคลมต่อสาขา (U6)
+const COLOR = { g1: '#0A5C32', g2: '#0F8A4A', solid: '#0B6E3B', red: '#E11B22', white: '#FFFFFF', sub: '#E3F4EA',
+  ink: '#1B1D20', label: '#6E696A', line: '#DAD5D5', warn: '#B3141A', warnBg: '#FDEDED', foot: '#F4F2F2' };
+const ELLIPSIS = '\u2026';
+const THAI_MARK_RE = /[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/;      // สระบน/ล่าง/วรรณยุกต์ (ห้ามตัดก่อนตัวนี้ · เหมือน cleanText)
+
+function flexBytes(x){ return Buffer.byteLength(JSON.stringify(x), 'utf8'); }
+
+// ======================================================================== ตัวตรวจ (FS1 / FB3)
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+const SIZES = ['xxs', 'xs', 'sm', 'md', 'lg', 'xl', 'xxl', '3xl', '4xl', '5xl'];
+const SPACES = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'xxl'];
+const oneOf = list => v => list.indexOf(v) >= 0;
+const isHex = v => typeof v === 'string' && HEX_RE.test(v);
+const isPad = v => SPACES.indexOf(v) >= 0 || (typeof v === 'string' && /^\d{1,2}px$/.test(v));
+const isFlex = v => Number.isInteger(v) && v >= 0 && v <= 10;
+const isText = v => typeof v === 'string' && v.length >= 1 && v.length <= LIMITS.text;
+// ค่าของแต่ละคีย์: ฟังก์ชัน = ค่าเดี่ยว · 'box' = โหนด box ลูก · 'nodes' = อาร์เรย์โหนด · 'bubbles' · 'gradient'
+const SCHEMA = {
+  bubble: { size: oneOf(['nano', 'micro', 'kilo', 'mega', 'giga']), header: 'box', body: 'box', footer: 'box' },
+  carousel: { contents: 'bubbles' },
+  box: { layout: oneOf(['horizontal', 'vertical', 'baseline']), contents: 'nodes', backgroundColor: isHex, background: 'gradient',
+    height: oneOf(['4px']), paddingAll: isPad, paddingTop: isPad, paddingBottom: isPad, paddingStart: isPad, paddingEnd: isPad,
+    spacing: oneOf(SPACES), margin: oneOf(SPACES), cornerRadius: oneOf(SPACES), flex: isFlex },
+  text: { text: isText, size: oneOf(SIZES), weight: oneOf(['regular', 'bold']), color: isHex, align: oneOf(['start', 'end', 'center']),
+    wrap: v => typeof v === 'boolean', margin: oneOf(SPACES), flex: isFlex, gravity: oneOf(['top', 'bottom', 'center']) },
+  separator: { margin: oneOf(SPACES), color: isHex },
+  filler: { flex: isFlex }
+};
+const REQUIRED = { bubble: [], carousel: ['contents'], box: ['layout', 'contents'], text: ['text'], separator: [], filler: [] };
+const BAD = {};                                         // ตัวโยนภายใน (ไม่หลุดออกนอก validateFlexMessage)
+
+// object ธรรมดาเท่านั้น · อ่านค่าผ่าน descriptor (getter / toJSON / prototype แปลก = ปฏิเสธ)
+function ownValues(o){
+  if(!o || typeof o !== 'object' || Array.isArray(o)) throw BAD;
+  const p = Object.getPrototypeOf(o);
+  if(p !== Object.prototype && p !== null) throw BAD;
+  const out = {};
+  Object.keys(o).forEach(k => {
+    const d = Object.getOwnPropertyDescriptor(o, k);
+    if(!d || !('value' in d)) throw BAD;
+    out[k] = d.value;
+  });
+  if(Object.getOwnPropertySymbols(o).length) throw BAD;
+  return out;
+}
+function plainArray(a){
+  if(!Array.isArray(a) || Object.getPrototypeOf(a) !== Array.prototype) throw BAD;
+  const out = [];
+  for(let i = 0; i < a.length; i++){
+    const d = Object.getOwnPropertyDescriptor(a, i);
+    if(!d || !('value' in d)) throw BAD;
+    out.push(d.value);
+  }
+  return out;
+}
+function copyGradient(g){
+  const v = ownValues(g);
+  if(Object.keys(v).sort().join(',') !== 'angle,endColor,startColor,type') throw BAD;
+  // ทุกคีย์ต้องเป็นค่าคงที่ของแบรนด์ (FS1 / เจ้าของตัดสินข้อ 3) · สีอื่น/มุมอื่น = ปฏิเสธ
+  if(v.type !== 'linearGradient' || v.angle !== '90deg' || v.startColor !== COLOR.g1 || v.endColor !== COLOR.g2) throw BAD;
+  return { type: 'linearGradient', angle: '90deg', startColor: COLOR.g1, endColor: COLOR.g2 };
+}
+function copyNode(node, depth, want){
+  if(depth > LIMITS.depth) throw BAD;
+  const v = ownValues(node);
+  const type = v.type;
+  if(typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(SCHEMA, type)) throw BAD;
+  if(want && type !== want) throw BAD;
+  const rules = SCHEMA[type], out = { type };
+  Object.keys(v).forEach(k => {
+    if(k === 'type') return;
+    if(!Object.prototype.hasOwnProperty.call(rules, k)) throw BAD;
+    const rule = rules[k], x = v[k];
+    if(rule === 'box') out[k] = copyNode(x, depth + 1, 'box');
+    else if(rule === 'nodes') out[k] = plainArray(x).map(c => copyNode(c, depth + 1));
+    else if(rule === 'bubbles'){
+      const list = plainArray(x);
+      if(list.length < 1 || list.length > LIMITS.bubbles) throw BAD;
+      out[k] = list.map(b => copyNode(b, depth, 'bubble'));      // bubble ใน carousel นับชั้นเดียวกับ bubble เดี่ยว
+    } else if(rule === 'gradient') out[k] = copyGradient(x);
+    else if(rule(x)) out[k] = x;
+    else throw BAD;
+  });
+  REQUIRED[type].forEach(k => { if(!(k in out)) throw BAD; });
+  return out;
+}
+const bubblesIn = contents => contents.type === 'bubble' ? [contents] : contents.contents;
+
+// -> สำเนาที่ตรวจแล้ว | null
+function validateFlexMessage(m){
+  try {
+    const v = ownValues(m);
+    if(Object.keys(v).sort().join(',') !== 'altText,contents,type' || v.type !== 'flex') return null;
+    if(typeof v.altText !== 'string' || v.altText.length < 1 || v.altText.length > LIMITS.alt) return null;
+    const top = ownValues(v.contents).type;
+    if(top !== 'bubble' && top !== 'carousel') return null;
+    const contents = copyNode(v.contents, 1);
+    if(bubblesIn(contents).some(b => flexBytes(b) > LIMITS.bubbleLine)) return null;
+    const out = { type: 'flex', altText: v.altText, contents };
+    return flexBytes(out) > LIMITS.msgLine ? null : out;
+  } catch(e){ return null; }
+}
+
+// ขนาดภายใน (FB5) ของการ์ดที่ตรวจแล้ว
+function withinInternal(m){
+  try { return bubblesIn(m.contents).every(b => flexBytes(b) <= LIMITS.bubble) && flexBytes(m) <= LIMITS.msg; }
+  catch(e){ return false; }
+}
+function overLineLimit(m){
+  try { return flexBytes(m) > LIMITS.msgLine || bubblesIn(m.contents).some(b => flexBytes(b) > LIMITS.bubbleLine); }
+  catch(e){ return false; }
+}
+
+// ลองประกอบการ์ดทีละขั้น (เต็ม -> ลดรายการ) · ขั้นแรกที่ตรวจผ่านและอยู่ในเพดานภายใน = ใช้
+// validate ส่งเข้ามาจากผู้เรียก (ตัวเดียวกับ export ของไฟล์นี้) · throw = หยุด · ตรวจไม่ผ่านที่ไม่ใช่เรื่องขนาด = หยุด
+// -> { message } | { message: null, why: 'throw' | 'invalid' | 'size' }
+function pickFlex(steps, validate){
+  validate = validate || validateFlexMessage;
+  let why = 'size';
+  for(const step of steps){
+    let m;
+    try { m = step(); } catch(e){ return { message: null, why: 'throw' }; }
+    const v = validate(m);
+    if(v && withinInternal(v)) return { message: v };
+    if(!v && !overLineLimit(m)) return { message: null, why: 'invalid' };
+    why = 'size';
+  }
+  return { message: null, why };
+}
+
+// ======================================================================== ชิ้นส่วนการ์ด (U1)
+const txt = (text, size, color, extra) => Object.assign({ type: 'text', text: String(text), size, color, wrap: true }, extra || {});
+const separator = () => ({ type: 'separator', margin: 'md', color: COLOR.line });
+const subhead = text => txt(text, 'xs', COLOR.label, { weight: 'bold', margin: 'md' });
+const note = text => txt(text, 'xs', COLOR.label);
+const indent = contents => ({ type: 'box', layout: 'vertical', paddingStart: 'lg', contents });
+function row(label, value, o){
+  o = o || {};
+  const size = o.size || 'sm';
+  return { type: 'box', layout: 'horizontal', contents: [
+    txt(label, size, o.labelColor || COLOR.label, Object.assign({ flex: o.lf || 4 }, o.labelBold ? { weight: 'bold' } : {})),
+    txt(value, size, o.valueColor || COLOR.ink, Object.assign({ flex: o.vf || 5, align: 'end' }, o.bold ? { weight: 'bold' } : {}))] };
+}
+function header(title, sub){
+  return { type: 'box', layout: 'vertical', paddingAll: '0px', contents: [
+    { type: 'box', layout: 'vertical', paddingAll: 'lg', paddingBottom: 'md', spacing: 'xs', backgroundColor: COLOR.solid,
+      background: { type: 'linearGradient', angle: '90deg', startColor: COLOR.g1, endColor: COLOR.g2 },
+      contents: [txt(title, 'lg', COLOR.white, { weight: 'bold' }), txt(sub, 'xs', COLOR.sub)] },
+    { type: 'box', layout: 'vertical', height: '4px', backgroundColor: COLOR.red, contents: [] }] };
+}
+// เลขเงินใหญ่ = fmtBaht ตัด " บาท" ท้าย (ตัวช่วยเดียว · ห้ามจัดรูปเงินเอง)
+const bigNumber = (n, S) => F.fmtBaht(n, S).replace(/ บาท$/, '');
+function bigMoney(n, S){
+  return { type: 'box', layout: 'baseline', contents: [{ type: 'filler' },
+    txt('฿', 'lg', COLOR.solid, { weight: 'bold', flex: 0, wrap: false }),
+    txt(bigNumber(n, S), 'xxl', COLOR.ink, { weight: 'bold', flex: 0, margin: 'sm', wrap: false }),
+    { type: 'filler' }] };
+}
+const footer = hm => ({ type: 'box', layout: 'vertical', paddingAll: 'sm', backgroundColor: COLOR.foot,
+  contents: [txt('POWER GROUP · ' + hm, 'xxs', COLOR.label, { align: 'center' })] });
+const warnBox = text => ({ type: 'box', layout: 'vertical', margin: 'md', paddingAll: 'sm', cornerRadius: 'sm', backgroundColor: COLOR.warnBg,
+  contents: [txt(text, 'xs', COLOR.warn, { weight: 'bold' })] });
+const emptyNote = () => txt('ไม่มีรายการวันนี้', 'sm', COLOR.label, { align: 'center', margin: 'md' });
+
+// rest = แถวหลังเงินใหญ่ (ว่างได้ · ไม่ทิ้ง separator ลอย U6)
+function bubble(head, label, amount, rest, hm, S){
+  const body = [txt(label, 'xs', COLOR.label, { align: 'center' }), bigMoney(amount, S)];
+  if(rest.length) body.push(separator());
+  return { type: 'bubble', size: 'mega', header: head,
+    body: { type: 'box', layout: 'vertical', paddingAll: 'lg', spacing: 'sm', backgroundColor: COLOR.white, contents: body.concat(rest) },
+    footer: footer(hm) };
+}
+function cutAlt(s){
+  if(s.length <= LIMITS.alt) return s;
+  let cut = LIMITS.alt - 1;
+  while(cut > 0 && THAI_MARK_RE.test(s[cut])) cut--;
+  return s.slice(0, cut) + ELLIPSIS;
+}
+const message = (alt, bubbles) => ({ type: 'flex', altText: cutAlt(alt),
+  contents: bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles } });
+
+// ยอดของรถที่อนุมัติแล้ว: ไม่มีราคา (kind n) = เคลม · อื่น ๆ = fmtAmt เดิม
+const approvedAmt = (c, S) => (!c.bad && c.kind === 'n') ? CLAIM : F.fmtAmt(c, S);
+function amtColor(c){
+  if(c.bad || (c.kind === 'n' && !c.approved)) return COLOR.warn;      // ตรวจสอบยอด / ยังไม่ใส่ราคา (รถยังไม่อนุมัติ)
+  if(c.kind === 'e') return COLOR.label;
+  return COLOR.ink;
+}
+// claimPlates = { list: [ทะเบียนที่ผ่าน fmtCar], more } · max = เพดานทะเบียน (0 = ไม่แสดงบรรทัด)
+function platesLine(p, max){
+  if(!p || !Array.isArray(p.list) || !p.list.length || !(max > 0)) return null;
+  const list = p.list.slice(0, max), more = (p.more > 0 ? p.more : 0) + (p.list.length - list.length);
+  return txt(list.join(' · ') + (more ? '  ' + ELLIPSIS + 'และอีก ' + more + ' คัน' : ''), 'xs', COLOR.ink);
+}
+// "ยังไม่เสนอราคา" (carryOver().notQuoted): "N คัน (วันนี้ a · ค้าง b)" · ไม่มีตัวแยกวัน (ข้อมูลรูปเก่า) = "N คัน"
+const hasSplit = R => Number.isFinite(R.today) && Number.isFinite(R.prior);
+function notQuotedText(R){
+  R = R || {};
+  return (R.count || 0) + ' คัน' + (hasSplit(R) ? ' (วันนี้ ' + R.today + ' · ค้าง ' + R.prior + ')' : '');
+}
+// แบบสั้นสำหรับข้อความ text fallback: ซ่อนช่องที่เป็น 0 ("N คัน (วันนี้ a)" / "N คัน (ค้าง b)") · การ์ดใช้แบบเต็ม
+function notQuotedShort(R){
+  R = R || {};
+  if(!hasSplit(R)) return (R.count || 0) + ' คัน';
+  const p = [];
+  if(R.today) p.push('วันนี้ ' + R.today);
+  if(R.prior) p.push('ค้าง ' + R.prior);
+  return (R.count || 0) + ' คัน' + (p.length ? ' (' + p.join(' · ') + ')' : '');
+}
+// Σ notQuoted หลายสาขา (ใช้ร่วมกับ totalNow) · มีสาขาไหนไม่มีตัวแยกวัน = ผลรวมไม่มีตัวแยก
+function sumNotQuoted(list){
+  const z = { count: 0, today: 0, prior: 0 };
+  let split = true;
+  (list || []).forEach(R => {
+    R = R || {};
+    z.count += R.count || 0;
+    if(hasSplit(R)){ z.today += R.today; z.prior += R.prior; } else split = false;
+  });
+  return split ? z : { count: z.count };
+}
+const r2 = x => Math.round(x * 100) / 100;
+
+// ======================================================================== การ์ด A — อนุมัติเพิ่ม (U3)
+// o = { now, sections: [{ branchName, totals, cars, more, claimPlates }], all: { total, count } | null, listMax?, plateMax? }
+//   totals = ledgerTotals() ของสมุดสาขา · cars = รถในรอบนี้ (readCars) · all = Σ ledgerTotals ทุกสาขา (null = อ่านไม่ได้)
+function buildDigestFlex(o, S){
+  const hm = fmtThaiTime(o.now.toISOString());
+  const listMax = o.listMax == null ? Infinity : o.listMax, plateMax = o.plateMax == null ? PLATES_MAX : o.plateMax;
+  let N = 0;
+  const bubbles = o.sections.map(s => {
+    const t = s.totals, cars = s.cars || [], more0 = s.more > 0 ? s.more : 0;
+    const k = cars.length + more0;
+    N += k;
+    const shown = cars.slice(0, listMax), more = k - shown.length;
+    const rest = [row('อนุมัติวันนี้', t.count + ' คัน')];
+    if(t.noPrice){
+      rest.push(row(CLAIM, t.noPrice + ' คัน'));
+      const p = platesLine(s.claimPlates, plateMax);
+      if(p) rest.push(p);
+    }
+    rest.push(separator(), subhead('คันที่เพิ่งอนุมัติ'));
+    shown.forEach(c => rest.push(row(F.fmtCar(c) + ' · ' + F.fmtModel(c), approvedAmt(c, S),
+      { labelColor: COLOR.ink, lf: 6, vf: 4, valueColor: amtColor(Object.assign({ approved: true }, c)) })));
+    if(more) rest.push(note(ELLIPSIS + 'และอีก ' + more + ' คัน'));
+    rest.push(separator());
+    rest.push(o.all
+      ? row('รวมทุกสาขาวันนี้', F.fmtBaht(o.all.total, S) + ' (' + o.all.count + ' คัน)', { labelColor: COLOR.ink, labelBold: true, valueColor: COLOR.solid, bold: true })
+      : txt('รวมทุกสาขา: อ่านยอดไม่ได้', 'sm', COLOR.warn, { weight: 'bold' }));
+    return bubble(header('อนุมัติเพิ่ม', 'สาขา' + s.branchName + ' · ' + k + ' คัน · ' + hm), 'ยอดอนุมัติวันนี้ (สาขานี้)', t.total, rest, hm, S);
+  });
+  const head = o.sections.length === 1 ? 'อนุมัติเพิ่ม สาขา' + o.sections[0].branchName + ' ' + N + ' คัน'
+                                        : 'อนุมัติเพิ่ม ' + o.sections.length + ' สาขา ' + N + ' คัน';
+  return message(head + (o.all ? ' · รวมทุกสาขาวันนี้ ' + F.fmtBaht(o.all.total, S) : ''), bubbles);
+}
+
+// ======================================================================== การ์ด B / C — สรุป (U4 / U5)
+// รวมตัวเลขของทุกสาขา (รวมสาขาที่เกิน 11 ด้วย · LF11) — บวกผลของ ledgerTotals / carryOver ไม่คิดใหม่
+function sumSections(sections){
+  const z = { total: 0, count: 0, claim: 0, qTotal: 0, qCount: 0, R: sumNotQuoted(sections.map(s => s.carry.notQuoted)) };
+  sections.forEach(s => {
+    const a = s.approved, q = s.carry.quoted;
+    z.total += a.total; z.count += a.count; z.claim += a.noPrice;
+    z.qTotal += q.total; z.qCount += q.count;
+  });
+  z.total = r2(z.total); z.qTotal = r2(z.qTotal);
+  return z;
+}
+const WORDS = {
+  B: { title: 'สรุปเย็น', approved: 'อนุมัติ', approvedLabel: 'อนุมัติวันนี้', quoted: 'ยกไปพรุ่งนี้' },
+  C: { title: 'ยอด ณ ตอนนี้', approved: 'อนุมัติแล้ว', approvedLabel: 'อนุมัติแล้ววันนี้', quoted: 'ยังไม่อนุมัติ' }
+};
+function summaryBubble(sections, z, kind, today, hm, truncated, S){
+  const W = WORDS[kind];
+  const rest = [row(W.approved, z.count + ' คัน')];
+  if(z.qCount) rest.push(row(W.quoted, F.fmtBaht(z.qTotal, S) + ' (' + z.qCount + ' คัน)'));
+  if(z.claim) rest.push(row(CLAIM, z.claim + ' คัน'));
+  if(z.R.count) rest.push(row('ยังไม่เสนอราคา', notQuotedText(z.R)));
+  rest.push(separator(), subhead('แยกตามสาขา'));
+  sections.slice(0, MAX_BRANCH_BUBBLES).forEach(s => rest.push(row(s.branchName, F.fmtBaht(s.approved.total, S), { labelColor: COLOR.ink })));
+  if(sections.length > MAX_BRANCH_BUBBLES) rest.push(note(ELLIPSIS + 'และอีก ' + (sections.length - MAX_BRANCH_BUBBLES) + ' สาขา'));
+  if(kind === 'C' && truncated) rest.push(warnBox('รถค้างเกิน 2,000 คัน ตัวเลขอาจไม่ครบ'));
+  return bubble(header(W.title, F.fmtDateLong(today) + ' · ' + hm), W.approvedLabel + ' รวม ' + sections.length + ' สาขา', z.total, rest, hm, S);
+}
+function branchBubble(s, kind, today, hm, listMax, plateMax, S){
+  const W = WORDS[kind], a = s.approved, q = s.carry.quoted, R = s.carry.notQuoted || { count: 0 };
+  const stale = kind === 'B' ? (R.stale || 0) : 0;
+  const rest = [];
+  if(q.count){
+    rest.push(row(W.quoted, F.fmtBaht(q.total, S) + ' (' + q.count + ' คัน)', { bold: true }));
+    if(kind === 'B'){
+      const days = [['today', 'เข้าวันนี้'], ['yesterday', 'เมื่อวาน'], ['older', 'เก่ากว่านั้น']]
+        .filter(x => q.byDay[x[0]].count).map(x => row(x[1], q.byDay[x[0]].count + ' คัน', { size: 'xs' }));
+      if(days.length) rest.push(indent(days));
+      const shown = (s.cars || []).slice(0, listMax);
+      shown.forEach(c => {
+        rest.push(row(F.fmtCar(c) + ' · ' + F.fmtModel(c), F.fmtAmt(c, S), { labelColor: COLOR.ink, lf: 6, vf: 4, valueColor: amtColor(c) }));
+        if(c.inDay && c.inDay < today) rest.push(indent([note('ค้างจาก ' + F.fmtDateShort(c.inDay, today))]));
+      });
+      if(q.count > shown.length) rest.push(note(ELLIPSIS + 'และอีก ' + (q.count - shown.length) + ' คัน'));
+    }
+  }
+  if(a.noPrice){
+    rest.push(row(CLAIM, a.noPrice + ' คัน'));
+    if(kind === 'B'){ const p = platesLine(s.claimPlates, plateMax); if(p) rest.push(p); }
+  }
+  if(R.count) rest.push(row('ยังไม่เสนอราคา', notQuotedText(R)));
+  if(stale) rest.push(warnBox('ใบค้างเกิน 7 วัน ' + stale + ' ใบ — ควรปิดงานในแอป'));
+  if(!a.count && !q.count && !R.count && !stale) rest.push(emptyNote());
+  const sub = kind === 'C' ? 'ยอด ณ ตอนนี้ · ' + hm : 'สรุปเย็น · ' + F.fmtDateLong(today);
+  return bubble(header('สาขา' + s.branchName, sub), W.approvedLabel + ' ' + a.count + ' คัน', a.total, rest, hm, S);
+}
+function buildSummary(kind, o, S){
+  const today = thaiDayKey(o.now), hm = fmtThaiTime(o.now.toISOString());
+  const listMax = o.listMax == null ? 5 : o.listMax, plateMax = o.plateMax == null ? PLATES_MAX : o.plateMax;
+  const z = sumSections(o.sections);
+  const bubbles = [summaryBubble(o.sections, z, kind, today, hm, o.truncated, S)]
+    .concat(o.sections.slice(0, MAX_BRANCH_BUBBLES).map(s => branchBubble(s, kind, today, hm, listMax, plateMax, S)));
+  const alt = kind === 'C' ? 'ยอด ณ ตอนนี้ ' + hm : 'สรุปเย็น ' + F.fmtDateLong(today);
+  return message(alt + ' · อนุมัติรวม ' + F.fmtBaht(z.total, S) + ' (' + z.count + ' คัน)', bubbles);
+}
+// o = { now, sections: [{ branchName, approved, carry, cars, claimPlates }], listMax?, plateMax? }
+function buildEveningFlex(o, S){ return buildSummary('B', o, S); }
+// o = { now, sections: [{ b, approved, carry }], truncated } · ตัวเลขล้วน ไม่มีรถ/ทะเบียน (เจ้าของตัดสินข้อ 2)
+function buildTotalFlex(o, S){
+  const sections = o.sections.map(s => ({ branchName: branchName(s.b), approved: s.approved, carry: s.carry }));
+  return buildSummary('C', { now: o.now, sections, truncated: o.truncated, listMax: 0, plateMax: 0 }, S);
+}
+
+module.exports = { CLAIM, LIMITS, PLATES_MAX, flexBytes, validateFlexMessage, withinInternal, pickFlex, approvedAmt,
+  notQuotedText, notQuotedShort, sumNotQuoted,
+  buildDigestFlex, buildEveningFlex, buildTotalFlex };

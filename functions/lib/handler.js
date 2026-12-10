@@ -25,13 +25,15 @@
 //    เปิดเฉพาะ deps.totalCommandEnabled === true (สวิตช์ปิด = เงียบ 0 I/O 0 log) · ทุกกลุ่มที่ approved ใช้ได้ (เจ้าของตัดสิน)
 //    บอทสรุปยอดปิด (deps.approvalConfig) -> T.totalOff ไม่มีตัวเลข · cooldown 30 วิ/กลุ่ม ตั้งก่อน await ของการอ่านยอด
 //    อ่านอย่างเดียว ไม่มี transaction · timeout = min(dbTimeoutMs, เวลาที่เหลือ − REPLY_RESERVE_MS) · เหลือ < 1 วิ = dbDown
-//    log: step 'total' { result, gid4, n, rows, ms, code } เท่านั้น · ห้าม gid เต็ม / ยอดเงิน / ข้อความที่ตอบ
+//    log: step 'total' { result, gid4, n, rows, ms, code, fmt, why } เท่านั้น · ห้าม gid เต็ม / ยอดเงิน / ข้อความที่ตอบ
+//    ตอบเป็นการ์ด Flex (approvalFlex.buildTotalFlex) ที่ผ่าน validateFlexMessage · ไม่ผ่าน = text เดิม (line-flex-summary)
 'use strict';
 const { verifySignature } = require('./signature.js');
 const { parseCommand } = require('./command.js');
 const { thaiDayRangeUtc, shiftDay, fmtThaiDate, fmtThaiDateTime, fmtThaiTime } = require('./dates.js');
 const { thaiDayKey } = require('./approvalCore.js');
 const { readTotals, buildTotalText } = require('./totalNow.js');
+const FLEX = require('./approvalFlex.js');
 
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
 const EVENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -424,9 +426,14 @@ function createHandler(deps){
     let r;
     try { r = await withTimeout(readTotals(db, totalBranches, thaiDayKey(n), S), Math.min(dbTimeoutMs, left)); }
     catch(e){ await dbDown(errCode(e)); return; }
-    const text = buildTotalText({ now: n, sections: r.sections, truncated: r.truncated }, S);
-    log('total', { result: r.truncated ? 'truncated' : 'ok', gid4, n: totalBranches.length, rows: r.rows, ms: nowMs() - t0 });
-    await reply(ev, [textMsg(text)], { gid4, result: 'total' });
+    // การ์ด Flex (line-flex-summary LF4) · ตรวจก่อน reply ด้วยตัวตรวจเดียวกับ pusher (FB4) · ไม่ผ่าน = text เดิม (reply ซ้ำไม่ได้)
+    const totalIn = { now: n, sections: r.sections, truncated: r.truncated };
+    const pick = FLEX.pickFlex([() => FLEX.buildTotalFlex(totalIn, S)], FLEX.validateFlexMessage);
+    const out = pick.message || textMsg(buildTotalText(totalIn, S));
+    const info = { result: r.truncated ? 'truncated' : 'ok', gid4, n: totalBranches.length, rows: r.rows, ms: nowMs() - t0, fmt: pick.message ? 'flex' : 'text' };
+    if(!pick.message) info.why = pick.why;
+    log('total', info);
+    await reply(ev, [out], { gid4, result: 'total' });
   }
 
   // lastSeenAt ไม่เกินชั่วโมงละครั้งต่อกลุ่ม (S3 ง) · update() ไม่สร้างเอกสารใหม่
