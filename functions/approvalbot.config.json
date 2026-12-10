@@ -1,0 +1,1 @@
+{ "approvalBotEnabled": false, "branches": ["donmueang", "wongwianyai", "samutsakhon"], "intervalMin": 30, "dailyPushCap": 60 }

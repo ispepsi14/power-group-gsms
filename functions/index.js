@@ -1,5 +1,5 @@
 // LINE Bot ตอบคำสั่ง !<เลขคิว> ในกลุ่มร้าน (spec docs/specs/line-bot-queue-command.md) + lookupMyCar ของหน้า ?reception
-// ตรรกะทั้งหมดอยู่ใน lib/*.js (เทสต์ได้โดยไม่ต้องติดตั้ง firebase-*) ไฟล์นี้แค่ต่อของจริงเข้าไป
+// ตรรกะทั้งหมดอยู่ในไฟล์ .js ใต้ lib/ (เทสต์ได้โดยไม่ต้องติดตั้ง firebase-*) ไฟล์นี้แค่ต่อของจริงเข้าไป
 // deploy เฉพาะ: firebase deploy --only functions:linebot:lookupMyCar (เจ้าของเป็นคนสั่งเอง)
 //   ห้าม deploy ทั้ง codebase (--only functions:linebot / firebase deploy เปล่า ๆ) และห้ามใช้ --force
 // บอท LINE ปิดอยู่ (27 ต.ค. 2569 · spec docs/specs/deploy-lookup-without-line-2026-10-27.md):
@@ -7,6 +7,12 @@
 //   Firebase CLI จึงไม่ถาม LINE_CHANNEL_SECRET ตอน deploy lookupMyCar
 // เปิดบอทวันหน้า: ทำตาม docs/specs/line-bot-install.md จนตั้ง secret ครบ -> แก้ linebot.config.json เป็น
 //   { "lineBotEnabled": true } -> commit ด้วย publish.cmd -> deploy lineWebhook ตามขั้นในคู่มือ (ไม่ต้องแก้โค้ด)
+//   firebase deploy --only functions:linebot:lineWebhook (เจ้าของเป็นคนสั่งเอง)
+// บอทสรุปยอดอนุมัติเข้ากลุ่มผู้บริหาร (9 ธ.ค. 2569 · spec docs/specs/line-approval-total-bot.md + .backend.md + .security.md):
+//   สวิตช์แยกใน approvalbot.config.json (ค่าที่ commit = ปิด · fail-closed) · อิสระจาก lineBotEnabled ทั้งสองทาง
+//   ปิด = ไม่มี trigger / schedule / defineSecret ของบอทนี้ · ตรรกะทั้งหมดใน lib/approval*.js + lib/eveningSummary.js
+//   เปิด: ทำตาม docs/specs/line-bot-install.md หัวข้อ "บอทสรุปยอดอนุมัติ" แล้ว deploy ทีละชื่อ (เจ้าของเป็นคนสั่งเอง):
+//   firebase deploy --only functions:linebot:approvalJobRoot,functions:linebot:approvalJobBranch,functions:linebot:approvalFlush,functions:linebot:approvalEvening
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +21,7 @@ const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { createLookupMyCar } = require('./lib/lookupMyCar.js');
+const { parseApprovalConfig } = require('./lib/approvalConfig.js');   // pure · ตัวอื่นของบอทยอด require เฉพาะตอนเปิด
 
 initializeApp();
 
@@ -29,6 +36,22 @@ function lineBotEnabled(){
   }
 }
 
+// สวิตช์บอทสรุปยอดอนุมัติ — แบบเดียวกับ lineBotEnabled(): path ตายตัว · ห้าม throw · ห้าม log เนื้อไฟล์
+function approvalBotConfig(){
+  try {
+    return parseApprovalConfig(fs.readFileSync(path.join(__dirname, 'approvalbot.config.json'), 'utf8'));
+  } catch(e){
+    return parseApprovalConfig(undefined);
+  }
+}
+
+// token ตัวเดียวกันของทั้งสองบอท — เปิดทั้งคู่ต้องเรียก defineSecret('LINE_CHANNEL_ACCESS_TOKEN') ครั้งเดียว
+let accessTokenParam = null;
+function accessTokenSecret(defineSecret){
+  if(!accessTokenParam) accessTokenParam = defineSecret('LINE_CHANNEL_ACCESS_TOKEN');
+  return accessTokenParam;
+}
+
 if(lineBotEnabled()){
   const { defineSecret } = require('firebase-functions/params');
   const { getStorage } = require('firebase-admin/storage');
@@ -37,7 +60,7 @@ if(lineBotEnabled()){
 
   // ค่าอยู่ใน Secret Manager (เจ้าของตั้งเองด้วย firebase functions:secrets:set) · ห้าม log ค่า
   const LINE_CHANNEL_SECRET = defineSecret('LINE_CHANNEL_SECRET');
-  const LINE_CHANNEL_ACCESS_TOKEN = defineSecret('LINE_CHANNEL_ACCESS_TOKEN');
+  const LINE_CHANNEL_ACCESS_TOKEN = accessTokenSecret(defineSecret);   // = defineSecret('LINE_CHANNEL_ACCESS_TOKEN') ครั้งเดียว
 
   const handler = createHandler({
     db: getFirestore(),
@@ -60,6 +83,71 @@ if(lineBotEnabled()){
     invoker: 'public',          // LINE เรียกโดยไม่มี Google auth — ความปลอดภัยมาจากการตรวจลายเซ็น
     secrets: [LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN]
   }, handler);
+}
+
+const approvalCfg = approvalBotConfig();
+if(approvalCfg.enabled){
+  const { defineSecret } = require('firebase-functions/params');
+  const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+  const { onSchedule } = require('firebase-functions/v2/scheduler');
+  const { createApprovalBot } = require('./lib/approvalBot.js');
+  const { createSummaryPusher } = require('./lib/approvalPusher.js');
+
+  // ค่าอยู่ใน Secret Manager (เจ้าของตั้งเอง) · groupId ไม่อยู่ใน git เพราะ repo สาธารณะ (S-3) · ไม่มี LINE_CHANNEL_SECRET (S-6)
+  const LINE_CHANNEL_ACCESS_TOKEN = accessTokenSecret(defineSecret);
+  const LINE_APPROVAL_GROUP_ID = defineSecret('LINE_APPROVAL_GROUP_ID');
+  const getGroupId = () => LINE_APPROVAL_GROUP_ID.value();
+
+  const bot = createApprovalBot({
+    db: getFirestore(),
+    pusher: createSummaryPusher(() => LINE_CHANNEL_ACCESS_TOKEN.value(), getGroupId),
+    config: approvalCfg,
+    getGroupId,
+    now: () => new Date(),
+    log: (msg, info) => logger.info(msg, info)
+  });
+
+  // region ต้องเข้ากับ location ของ Firestore (trigger ผ่าน Eventarc) — เจ้าของตรวจใน Console ก่อน deploy (backend ข้อ 2.3)
+  const common = {
+    region: 'asia-southeast1',
+    memory: '256MiB',
+    cpu: 1,
+    serviceAccount: 'line-approval-bot@power-group-gsms.iam.gserviceaccount.com',
+    secrets: [LINE_CHANNEL_ACCESS_TOKEN, LINE_APPROVAL_GROUP_ID]
+  };
+  const triggerOpts = Object.assign({}, common, { timeoutSeconds: 30, maxInstances: 3, concurrency: 40, retry: false });
+  const scheduleOpts = Object.assign({}, common, { timeZone: 'Asia/Bangkok', timeoutSeconds: 120, maxInstances: 1, retryCount: 0 });
+
+  // event -> ข้อมูลที่ bot ใช้ · เรียกหลังเช็กสาขาแล้วเท่านั้น (สาขาที่ไม่เปิดไม่แตะ event.data · S-14)
+  const toJobEvent = (branch, event) => {
+    const before = event.data && event.data.before, after = event.data && event.data.after;
+    const ut = (after && after.updateTime) || (before && before.updateTime);
+    return {
+      branch,
+      jobId: event.params.jobId,
+      before: before && before.exists ? before.data() : null,
+      after: after && after.exists ? after.data() : null,
+      updateTime: ut && typeof ut.toDate === 'function' ? ut.toDate().toISOString() : event.time
+    };
+  };
+
+  // ดอนเมือง = jobs/ ที่ราก
+  exports.approvalJobRoot = onDocumentWritten(Object.assign({ document: 'jobs/{jobId}' }, triggerOpts), event => {
+    if(approvalCfg.branches.indexOf('donmueang') < 0) return null;
+    return bot.onJobWritten(toJobEvent('donmueang', event));
+  });
+  // สาขาอื่น = branches/{branchId}/jobs · branchId 'donmueang' ใต้ branches/ ทิ้ง (กันนับซ้ำ)
+  exports.approvalJobBranch = onDocumentWritten(Object.assign({ document: 'branches/{branchId}/jobs/{jobId}' }, triggerOpts), event => {
+    const branch = event.params.branchId;
+    if(branch === 'donmueang' || approvalCfg.branches.indexOf(branch) < 0) return null;
+    return bot.onJobWritten(toJobEvent(branch, event));
+  });
+  // รอบส่ง MSG-A ทุก 5 นาที (ระยะรอบจริงคุมด้วย intervalMin) · intervalMin 0 = ส่งจาก trigger ทันที ไม่ต้องมีตัวนี้
+  if(approvalCfg.intervalMin > 0){
+    exports.approvalFlush = onSchedule(Object.assign({ schedule: '*/5 * * * *' }, scheduleOpts), () => bot.flush());
+  }
+  // สรุปเย็น 18:30 เวลาไทย
+  exports.approvalEvening = onSchedule(Object.assign({ schedule: '30 18 * * *' }, scheduleOpts), () => bot.evening());
 }
 
 // หน้า ?reception ค้นรถของลูกค้า (bugfix-sweep K3 ขั้นที่ 1 · 24 ต.ค. 2569) — ตรรกะใน lib/lookupMyCar.js

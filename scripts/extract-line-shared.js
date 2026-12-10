@@ -24,14 +24,16 @@ const BEGIN = '/* LINE-SHARED:BEGIN */', END = '/* LINE-SHARED:END */';
 const SHARED_FUNCTIONS = [
   'normalizeDigits', 'parseMoney', 'parseLinePrice', 'isDeductRow', 'parseQty',
   'jobPartsTotal', 'jobDiscountAmount', 'jobGrandTotal', 'isPromoChild', 'jobHasPricedLines',
-  'usableVisitTime', 'fmtMoney', 'sameQueueNo'
+  'usableVisitTime', 'fmtMoney', 'sameQueueNo',
+  'jobBestPrice'                  // [line-approval-total-bot] ยอดของใบสำหรับบอทสรุปยอดอนุมัติ (pure · index.html เดิม)
 ];
 const SHARED_CONSTS = ['THAI_DIGITS', 'LAST_SERVICE_DONE_STATUSES', 'VEHICLE_HISTORY_ROWS'];
 const EXPORTS = [
   'formatLineSummary', 'normalizeJobForSummary', 'pickLastService', 'previousServiceRows', 'summarizeService', 'fmtDateBEBangkok',
   'parseMoney', 'parseLinePrice', 'parseQty', 'isDeductRow', 'isPromoChild',
   'jobPartsTotal', 'jobDiscountAmount', 'jobGrandTotal', 'jobHasPricedLines', 'usableVisitTime', 'fmtMoney', 'sameQueueNo',
-  'LAST_SERVICE_DONE_STATUSES', 'VEHICLE_HISTORY_ROWS'
+  'LAST_SERVICE_DONE_STATUSES', 'VEHICLE_HISTORY_ROWS',
+  'jobBestPrice'
 ];
 const FORBIDDEN = /\b(view|state|document|window|localStorage|db)\s*[.[]/g;
 
@@ -105,6 +107,9 @@ function selfTest(code){
   if(!m.sameQueueNo('04', 4) || m.sameQueueNo('A4', '4')) fail('sameQueueNo ให้ผลผิด');
   m.fmtMoney(1234.5); m.usableVisitTime(job); m.normalizeJobForSummary(job);
   m.parseMoney('๑,๒๐๐'); m.parseLinePrice('-1'); m.parseQty('0'); m.isDeductRow(job.partsNeeded[3]); m.isPromoChild(job.partsNeeded[1]);
+  // jobBestPrice: มีบรรทัดราคา = jobGrandTotal · ไม่มี = priceEstimate (บอทสรุปยอดอนุมัติใช้ตัวนี้ตัวเดียว)
+  if(m.jobBestPrice(job) !== m.jobGrandTotal(job)) fail('jobBestPrice ไม่เท่ากับ jobGrandTotal ของใบที่มีบรรทัดราคา');
+  if(m.jobBestPrice({ partsNeeded: [], priceEstimate: 2000 }) !== 2000) fail('jobBestPrice ไม่ใช้ priceEstimate ของใบที่ไม่มีบรรทัดราคา');
 }
 
 function extractLineShared(html){

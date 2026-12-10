@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.1.9";
+  const APP_VERSION = "6.2.0";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3631,6 +3631,13 @@
               ข้อความคงที่ ไม่มีข้อมูลผู้ใช้แทรก · คำผสมห่อ white-space:nowrap แบบ 6.1.8 · ใบรับรถ A/B/C + ภาพ LINE ใบรับรถไม่เปลี่ยนทุกไบต์
               ยาว 10 รายการ/หน้าเดิม ล้น A4 เมื่อไหร่ autoFitPrintPages ย่อให้เอง · printJobQuote / renderJobPrintPage ไม่แตะ
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/valuables-notice-quote.guard.js
+     v6.2.0 — บอท LINE สรุปยอดอนุมัติเข้ากลุ่มผู้บริหาร (ฝั่งเซิร์ฟเวอร์ Cloud Functions) (2026-12-09) · งาน line-approval-total-bot (docs/specs/line-approval-total-bot.md)
+              แอพบนเว็บไม่เปลี่ยนพฤติกรรม — เลขเวอร์ชันขยับตามขั้นตอนออกงาน · minVersion คง 6.1.9 (เครื่องช่างไม่ถูกบังคับรีโหลด)
+              1. functions/lib/approval*.js + eveningSummary.js: นับยอดอนุมัติวันนี้ต่อสาขาจาก statusHistory (approved ใหม่วันนี้ · jobBestPrice)
+                 เด้งรวมรอบละ ≤ 1 ครั้ง/30 นาที + สรุปเย็น 18:30 (ยกไปพรุ่งนี้ = รถ quoted แยกวันรถเข้า) · ข้อความมีทะเบียน+รุ่น+ยอด ไม่มีชื่อ/เบอร์ลูกค้า
+              2. สวิตช์แยก functions/approvalbot.config.json (ค่าที่ commit = ปิด) · groupId อยู่ใน Secret Manager · สมุดอยู่ lineBotState (มี expireAt)
+              3. scripts/extract-line-shared.js คัด jobBestPrice จาก index.html ไป functions/shared/lineSummary.js (ไม่เขียนสูตรเงินซ้ำ)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/line-approval-bot.guard.js
               -->
 
 

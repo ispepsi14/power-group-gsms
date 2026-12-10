@@ -112,6 +112,12 @@ function sameQueueNo(a, b){
   return false;
 }
 
+// ---- function jobBestPrice
+function jobBestPrice(job){
+  if(jobHasPricedLines(job)) return jobGrandTotal(job);
+  return Number(job.priceEstimate) || 0;
+}
+
 // ---- LINE-SHARED block
 /* LINE-SHARED:BEGIN */
 /* v4.6.7 — formatter ร่วมระหว่างแอพกับ LINE Bot (spec line-bot-queue-command ข้อ 7.2 · BR-6)
@@ -308,5 +314,6 @@ module.exports = {
   fmtMoney,
   sameQueueNo,
   LAST_SERVICE_DONE_STATUSES,
-  VEHICLE_HISTORY_ROWS
+  VEHICLE_HISTORY_ROWS,
+  jobBestPrice
 };
