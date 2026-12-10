@@ -27,14 +27,20 @@ initializeApp();
 
 // อ่านสวิตช์จากไฟล์ที่ commit เท่านั้น (ไม่มีทาง override ผ่าน env) · ไฟล์ไม่มี / JSON เสีย / ค่าไม่ใช่ true เป๊ะ = ปิด
 // ห้าม throw — discovery ของ Firebase CLI ต้องไม่ล้ม · ห้าม log เนื้อไฟล์
-function lineBotEnabled(){
+function lineBotConfig(){
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'linebot.config.json'), 'utf8'));
-    return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg) && cfg.lineBotEnabled === true;
+    return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
   } catch(e){
-    return false;
+    return {};
   }
 }
+const lineCfg = lineBotConfig();
+function lineBotEnabled(){ return lineCfg.lineBotEnabled === true; }
+// คำสั่ง !ยอด (10 ธ.ค. 2569 · spec docs/specs/line-total-command.md) — คีย์ totalCommandEnabled ในไฟล์เดียวกัน
+//   ไม่มีคีย์ / ค่าไม่ใช่ true เป๊ะ = ปิด (ค่าที่ commit = ปิด) · ไม่มี secret เพิ่ม (ทุกกลุ่มที่ approved ใช้ได้ · เจ้าของตัดสิน)
+//   เปิดได้ผลจริงเมื่อบอทสรุปยอดเปิดด้วย (approvalbot.config.json) ไม่งั้นตอบ "ยังไม่ได้เปิดบอทสรุปยอด"
+//   แก้ approvalbot.config.json = deploy บอทยอดทั้ง 4 ตัว และ lineWebhook ด้วย (TB11 · รายชื่อสาขาต้องตรงกัน)
 
 // สวิตช์บอทสรุปยอดอนุมัติ — แบบเดียวกับ lineBotEnabled(): path ตายตัว · ห้าม throw · ห้าม log เนื้อไฟล์
 function approvalBotConfig(){
@@ -52,6 +58,9 @@ function accessTokenSecret(defineSecret){
   return accessTokenParam;
 }
 
+// คำนวณครั้งเดียวตอนโหลด ใช้ทั้ง lineWebhook (!ยอด) และบอทยอด (TB1: ต้องอยู่ก่อนบล็อก lineWebhook)
+const approvalCfg = approvalBotConfig();
+
 if(lineBotEnabled()){
   const { defineSecret } = require('firebase-functions/params');
   const { getStorage } = require('firebase-admin/storage');
@@ -68,7 +77,9 @@ if(lineBotEnabled()){
     line: createLineClient(() => LINE_CHANNEL_ACCESS_TOKEN.value()),
     channelSecret: () => LINE_CHANNEL_SECRET.value(),
     now: () => new Date(),
-    log: (msg, info) => logger.info(msg, info)
+    log: (msg, info) => logger.info(msg, info),
+    totalCommandEnabled: lineCfg.totalCommandEnabled === true,
+    approvalConfig: approvalCfg
   });
 
   exports.lineWebhook = onRequest({
@@ -85,7 +96,6 @@ if(lineBotEnabled()){
   }, handler);
 }
 
-const approvalCfg = approvalBotConfig();
 if(approvalCfg.enabled){
   const { defineSecret } = require('firebase-functions/params');
   const { onDocumentWritten } = require('firebase-functions/v2/firestore');

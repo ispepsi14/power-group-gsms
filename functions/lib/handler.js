@@ -21,10 +21,17 @@
 //    · ห้ามแตะ/ log ev.joined.members / ev.left.members (userId) · ไม่เปลี่ยน status (ไม่พักสิทธิ์)
 //  - (M5-d) join ล้มชั่วคราว -> reply T.joinFailed + ลบ claim (best effort CLAIM_RELEASE_MS) ให้ redelivery
 //    ทำใหม่ได้ · ก่อนสรุปว่า create ล้ม ต้อง get ซ้ำ (เขียนสำเร็จแต่คำตอบหาย = ตอบรหัสตามปกติ)
+//  - (10 ธ.ค. 2569 line-total-command) "!ยอด" / "！ยอด" = ยอดอนุมัติ ณ ตอนนี้ ทุกสาขา (ตรรกะเงินใน lib/totalNow.js)
+//    เปิดเฉพาะ deps.totalCommandEnabled === true (สวิตช์ปิด = เงียบ 0 I/O 0 log) · ทุกกลุ่มที่ approved ใช้ได้ (เจ้าของตัดสิน)
+//    บอทสรุปยอดปิด (deps.approvalConfig) -> T.totalOff ไม่มีตัวเลข · cooldown 30 วิ/กลุ่ม ตั้งก่อน await ของการอ่านยอด
+//    อ่านอย่างเดียว ไม่มี transaction · timeout = min(dbTimeoutMs, เวลาที่เหลือ − REPLY_RESERVE_MS) · เหลือ < 1 วิ = dbDown
+//    log: step 'total' { result, gid4, n, rows, ms, code } เท่านั้น · ห้าม gid เต็ม / ยอดเงิน / ข้อความที่ตอบ
 'use strict';
 const { verifySignature } = require('./signature.js');
 const { parseCommand } = require('./command.js');
 const { thaiDayRangeUtc, shiftDay, fmtThaiDate, fmtThaiDateTime, fmtThaiTime } = require('./dates.js');
+const { thaiDayKey } = require('./approvalCore.js');
+const { readTotals, buildTotalText } = require('./totalNow.js');
 
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
 const EVENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -52,6 +59,8 @@ const MAX_URL_LEN = 2000;                     // LINE image URL
 const MAX_FLEX_URI_LEN = 1000;                // LINE uri action
 const MAX_TEXT_LEN = 5000;                    // LINE text message
 const MAX_GROUP_NAME = 100;
+const TOTAL_COOLDOWN_MS = 30 * 1000;          // !ยอด ต่อกลุ่ม (TS1)
+const TOTAL_MIN_BUDGET_MS = 1000;             // TB3: งบอ่านยอดเหลือน้อยกว่านี้ = dbDown ทันที
 
 // คำสถานะเดียวกับบรรทัดปิดของ buildLineSummaryText (CLOSING) — ใช้เฉพาะรายการย่อ U2.7
 const CLOSING = { received: 'รอเช็ค', inspecting: 'รอเช็ค', quoted: 'รอลูกค้าตัดสินใจ', approved: 'อนุมัติ',
@@ -76,6 +85,7 @@ const T = {
   dbDown: 'ระบบดึงข้อมูลไม่ได้ตอนนี้ ลองใหม่อีกครั้ง',
   notFound: (q, date, prev) => 'ไม่พบคิว ' + q + ' ของวันที่ ' + date + '\nคิวของวันอื่น พิมพ์แบบ !' + q + ' ' + prev,
   timeout: typed => '※ ส่งแค่ข้อความ เตรียมรูปไม่ทันเวลา\nลองพิมพ์ ' + typed + ' ใหม่อีกครั้ง',
+  totalOff: 'ยังไม่ได้เปิดบอทสรุปยอด',
   joinFailed: 'Bot ลงทะเบียนกลุ่มนี้ไม่สำเร็จ (ระบบขัดข้องชั่วคราว)\nให้นำ Bot ออกจากกลุ่ม แล้วเชิญเข้ามาใหม่อีกครั้ง\n\nถ้ายังไม่ได้ แจ้งแอดมินร้าน'
 };
 
@@ -161,11 +171,17 @@ function createHandler(deps){
   for(const k of ['formatLineSummary', 'pickLastService', 'fmtDateBEBangkok', 'jobGrandTotal'])
     if(typeof S[k] !== 'function') throw new Error('shared/lineSummary.js ไม่มี ' + k);
   const sameQueueNo = typeof S.sameQueueNo === 'function' ? S.sameQueueNo : localSameQueueNo;
+  // !ยอด: สวิตช์ต้องเป็น true เป๊ะ · ไฟล์ร่วมขาดตัวคิดเงิน = ปิดคำสั่งนี้ (ไม่ throw — !คิว ต้อง deploy ได้เสมอ · TB10)
+  const totalOn = deps.totalCommandEnabled === true &&
+    ['jobBestPrice', 'jobHasPricedLines', 'fmtMoney'].every(k => typeof S[k] === 'function');
+  const apprCfg = deps.approvalConfig;
+  const totalBranches = apprCfg && apprCfg.enabled === true && Array.isArray(apprCfg.branches) ? apprCfg.branches.slice() : [];
 
   // สถานะในหน่วยความจำของ instance (best effort · maxInstances 2 = หลุดได้ไม่เกิน 2 เท่า · BR-5)
   const rate = new Map();        // key -> [เวลา]
   const notices = new Map();     // groupId -> เวลาที่ตอบ "ยังไม่ได้รับอนุญาต" ล่าสุด
   const seenWrites = new Map();  // groupId -> เวลาที่เขียน lastSeenAt ล่าสุด
+  const totalCooldown = new Map(); // groupId -> เวลาที่เริ่มอ่านยอดของ !ยอด ล่าสุด
 
   function log(step, info){
     try { logFn('lineWebhook', Object.assign({ step }, info || {})); } catch(e){}
@@ -311,6 +327,7 @@ function createHandler(deps){
   async function onMessage(ev, deadlineAt){
     const msg = ev.message || {};
     if(msg.type !== 'text') return;                       // สติกเกอร์ / รูป = เงียบ
+    if(totalOn && isTotalCmd(msg.text)) return onTotal(ev, deadlineAt);   // เทียบสตริงตรงก่อน parseCommand (TB10)
     const cmd = parseCommand(msg.text, now());
     if(!cmd) return;                                       // ไม่ใช่คำสั่ง = เงียบ ไม่ log ข้อความ
     const src = ev.source || {};
@@ -350,13 +367,76 @@ function createHandler(deps){
     await reply(ev, out.messages, Object.assign({ gid, cmd: cmd.typed }, out.info));
   }
 
+  // ---------------------------------------------------------- !ยอด (line-total-command)
+  function isTotalCmd(text){
+    if(typeof text !== 'string') return false;
+    const t = text.trim();
+    return t === '!ยอด' || t === '！ยอด';
+  }
+  // ลำดับ: 1:1/room -> notGroup · rate (นับรวม !คิว) -> claimEvent -> lineGroups approved -> บอทยอดเปิด -> cooldown -> อ่าน
+  async function onTotal(ev, deadlineAt){
+    const t0 = nowMs();
+    const src = ev.source || {};
+    if(src.type !== 'group'){
+      const key = src.type === 'room' ? 'room:' + str(src.roomId) : 'user:' + str(src.userId);
+      if(rateLimited(key)) return;
+      if(!(await claimEvent(ev))) return;
+      await reply(ev, [textMsg(T.notGroup)], { result: 'not-group', source: src.type === 'room' ? 'room' : 'user' });
+      return;
+    }
+    const gid = src.groupId;
+    if(!GROUP_ID_RE.test(gid || '')){ log('bad-group-id', {}); return; }
+    const gid4 = gid.slice(-4);
+    const dbDown = async code => {
+      log('total', { result: 'db-down', gid4, code });
+      await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' });
+    };
+    if(rateLimited('group:' + gid)){ log('rate-limited', { gid4 }); return; }
+    if(!(await claimEvent(ev))) return;
+
+    let group;
+    try { const s = await dbq(db.collection('lineGroups').doc(gid).get()); group = s.exists ? (s.data() || {}) : null; }
+    catch(e){ await dbDown(errCode(e)); return; }
+    if(!(group && group.status === 'approved')){
+      // คำตอบเดียวกับ !<คิว> ในกลุ่มนั้น (ไม่มีตัวเลข)
+      const t = nowMs(), last = notices.get(gid);
+      if(last !== undefined && t - last < NOTICE_EVERY_MS){ log('not-allowed-quiet', { gid4 }); return; }
+      notices.set(gid, t); trimMap(notices, 500);
+      if(group) await touchLastSeen(gid, gid4);
+      const isPending = !!group && group.status === 'pending' && /^[A-Z0-9]{4}$/.test(str(group.code));
+      await reply(ev, [textMsg(isPending ? T.pending(group.code) : T.denied)], { gid4, result: 'not-allowed' });
+      return;
+    }
+    await touchLastSeen(gid, gid4);
+    if(!totalBranches.length){
+      log('total', { result: 'not-enabled', gid4 });
+      await reply(ev, [textMsg(T.totalOff)], { gid4, result: 'not-enabled' });
+      return;
+    }
+    // cooldown: เช็ก + ตั้งแบบ synchronous ก่อน await ของการอ่านยอด (2 event ใน POST เดียว = อ่านชุดเดียว · TS1)
+    const tc = nowMs(), lastTotal = totalCooldown.get(gid);
+    if(lastTotal !== undefined && tc - lastTotal < TOTAL_COOLDOWN_MS){ log('total', { result: 'cooldown', gid4 }); return; }
+    // งบเวลาไม่พอ = ไม่ล็อกกลุ่ม: เช็กงบแบบ synchronous ก่อนตั้ง cooldown (ไม่มี await คั่นระหว่างเช็กกับตั้ง)
+    const left = (deadlineAt || Infinity) - tc - REPLY_RESERVE_MS;
+    if(left < TOTAL_MIN_BUDGET_MS){ await dbDown('no-budget'); return; }
+    totalCooldown.set(gid, tc); trimMap(totalCooldown, 500);
+    const n = now();
+    let r;
+    try { r = await withTimeout(readTotals(db, totalBranches, thaiDayKey(n), S), Math.min(dbTimeoutMs, left)); }
+    catch(e){ await dbDown(errCode(e)); return; }
+    const text = buildTotalText({ now: n, sections: r.sections, truncated: r.truncated }, S);
+    log('total', { result: r.truncated ? 'truncated' : 'ok', gid4, n: totalBranches.length, rows: r.rows, ms: nowMs() - t0 });
+    await reply(ev, [textMsg(text)], { gid4, result: 'total' });
+  }
+
   // lastSeenAt ไม่เกินชั่วโมงละครั้งต่อกลุ่ม (S3 ง) · update() ไม่สร้างเอกสารใหม่
-  async function touchLastSeen(gid){
+  // logId: ทาง !ยอด ส่ง gid4 มา เพื่อไม่ให้ groupId เต็มหลุดลง log
+  async function touchLastSeen(gid, logId){
     const t = nowMs(), last = seenWrites.get(gid);
     if(last !== undefined && t - last < NOTICE_EVERY_MS) return;
     seenWrites.set(gid, t); trimMap(seenWrites, 500);
     try { await dbq(db.collection('lineGroups').doc(gid).update({ lastSeenAt: new Date(t).toISOString() })); }
-    catch(e){ log('lastseen-error', { gid, code: errCode(e) }); }
+    catch(e){ log('lastseen-error', logId ? { gid4: logId, code: errCode(e) } : { gid, code: errCode(e) }); }
   }
 
   // ---------------------------------------------------------- หาใบงาน
