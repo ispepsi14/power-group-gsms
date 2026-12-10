@@ -1,1 +1,1 @@
-{ "lineBotEnabled": true, "totalCommandEnabled": true }
+{ "lineBotEnabled": true, "totalCommandEnabled": true, "monthCommandEnabled": true, "pendingCommandEnabled": true }

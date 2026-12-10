@@ -27,6 +27,10 @@
 //    อ่านอย่างเดียว ไม่มี transaction · timeout = min(dbTimeoutMs, เวลาที่เหลือ − REPLY_RESERVE_MS) · เหลือ < 1 วิ = dbDown
 //    log: step 'total' { result, gid4, n, rows, ms, code, fmt, why } เท่านั้น · ห้าม gid เต็ม / ยอดเงิน / ข้อความที่ตอบ
 //    ตอบเป็นการ์ด Flex (approvalFlex.buildTotalFlex) ที่ผ่าน validateFlexMessage · ไม่ผ่าน = text เดิม (line-flex-summary)
+//  - (10 ธ.ค. 2569 line-bot-more-commands) "!ยอดเดือน" (lib/monthTotal.js) / "!ค้าง" (lib/pendingList.js) · reply เท่านั้น
+//    สวิตช์ deps.monthCommandEnabled / deps.pendingCommandEnabled === true เป๊ะ · เช็กก่อนจับคำสั่ง (ปิด = เงียบ 0 I/O 0 log)
+//    ลำดับเดียวกับ !ยอด · cooldown แยก Map (60 / 30 วิ) ตั้งแบบ synchronous ก่อน await ของการอ่าน · ไม่แตะธง apprQuota_*
+//    log: step 'month' / 'pending' { result, gid4, n, rows, ms, code, fmt, why } เท่านั้น
 'use strict';
 const { verifySignature } = require('./signature.js');
 const { parseCommand } = require('./command.js');
@@ -34,6 +38,9 @@ const { thaiDayRangeUtc, shiftDay, fmtThaiDate, fmtThaiDateTime, fmtThaiTime } =
 const { thaiDayKey } = require('./approvalCore.js');
 const { readTotals, buildTotalText } = require('./totalNow.js');
 const FLEX = require('./approvalFlex.js');
+const FLEX_MORE = require('./approvalFlexMore.js');
+const { readMonth, monthText } = require('./monthTotal.js');
+const { readPending, pendingText } = require('./pendingList.js');
 
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
 const EVENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
@@ -63,6 +70,10 @@ const MAX_TEXT_LEN = 5000;                    // LINE text message
 const MAX_GROUP_NAME = 100;
 const TOTAL_COOLDOWN_MS = 30 * 1000;          // !ยอด ต่อกลุ่ม (TS1)
 const TOTAL_MIN_BUDGET_MS = 1000;             // TB3: งบอ่านยอดเหลือน้อยกว่านี้ = dbDown ทันที
+const MONTH_COOLDOWN_MS = 60 * 1000;          // !ยอดเดือน ต่อกลุ่ม (MB5) · ตัวกันต้นทุนจริงคือ cache apprMonth_ (MB1)
+const PENDING_COOLDOWN_MS = 30 * 1000;        // !ค้าง ต่อกลุ่ม (MS-S3)
+const MONTH_CMDS = ['!ยอดเดือน', '！ยอดเดือน'];
+const PENDING_CMDS = ['!ค้าง', '！ค้าง'];
 
 // คำสถานะเดียวกับบรรทัดปิดของ buildLineSummaryText (CLOSING) — ใช้เฉพาะรายการย่อ U2.7
 const CLOSING = { received: 'รอเช็ค', inspecting: 'รอเช็ค', quoted: 'รอลูกค้าตัดสินใจ', approved: 'อนุมัติ',
@@ -184,6 +195,14 @@ function createHandler(deps){
   const notices = new Map();     // groupId -> เวลาที่ตอบ "ยังไม่ได้รับอนุญาต" ล่าสุด
   const seenWrites = new Map();  // groupId -> เวลาที่เขียน lastSeenAt ล่าสุด
   const totalCooldown = new Map(); // groupId -> เวลาที่เริ่มอ่านยอดของ !ยอด ล่าสุด
+  // !ยอดเดือน / !ค้าง: สวิตช์ true เป๊ะ + ไฟล์ร่วมมีตัวคิดเงิน · Map cooldown ของใครของมัน (ไม่ใช้ร่วมกับ !ยอด · MB5)
+  const moneyShared = ['jobBestPrice', 'jobHasPricedLines', 'fmtMoney'].every(k => typeof S[k] === 'function');
+  const REPORTS = {
+    month: { on: deps.monthCommandEnabled === true && moneyShared, cmds: MONTH_CMDS, cooldownMs: MONTH_COOLDOWN_MS, cooldown: new Map(),
+      read: n => readMonth(db, totalBranches, n, S), flex: r => FLEX_MORE.buildMonthFlex(r, S), text: r => monthText(r, S) },
+    pending: { on: deps.pendingCommandEnabled === true && moneyShared, cmds: PENDING_CMDS, cooldownMs: PENDING_COOLDOWN_MS, cooldown: new Map(),
+      read: n => readPending(db, totalBranches, n, S), flex: r => FLEX_MORE.buildPendingFlex(r, S), text: r => pendingText(r, S) }
+  };
 
   function log(step, info){
     try { logFn('lineWebhook', Object.assign({ step }, info || {})); } catch(e){}
@@ -329,6 +348,8 @@ function createHandler(deps){
   async function onMessage(ev, deadlineAt){
     const msg = ev.message || {};
     if(msg.type !== 'text') return;                       // สติกเกอร์ / รูป = เงียบ
+    const report = reportOf(msg.text);                   // สวิตช์ปิด = null -> ไหลต่อเหมือนเดิม (0 I/O · MS-S7)
+    if(report) return onReport(ev, deadlineAt, report);
     if(totalOn && isTotalCmd(msg.text)) return onTotal(ev, deadlineAt);   // เทียบสตริงตรงก่อน parseCommand (TB10)
     const cmd = parseCommand(msg.text, now());
     if(!cmd) return;                                       // ไม่ใช่คำสั่ง = เงียบ ไม่ log ข้อความ
@@ -434,6 +455,77 @@ function createHandler(deps){
     if(!pick.message) info.why = pick.why;
     log('total', info);
     await reply(ev, [out], { gid4, result: 'total' });
+  }
+
+  // ---------------------------------------------------------- !ยอดเดือน / !ค้าง (line-bot-more-commands)
+  function reportOf(text){
+    if(typeof text !== 'string') return null;
+    const t = text.trim();
+    for(const step of Object.keys(REPORTS)){
+      const r = REPORTS[step];
+      if(r.on && r.cmds.indexOf(t) >= 0) return Object.assign({ step }, r);
+    }
+    return null;
+  }
+  // ลำดับเหมือน onTotal: 1:1/room -> notGroup · rate -> claimEvent -> lineGroups approved -> บอทยอดเปิด -> cooldown -> อ่าน -> การ์ด
+  async function onReport(ev, deadlineAt, rp){
+    const t0 = nowMs();
+    const src = ev.source || {};
+    if(src.type !== 'group'){
+      const key = src.type === 'room' ? 'room:' + str(src.roomId) : 'user:' + str(src.userId);
+      if(rateLimited(key)) return;
+      if(!(await claimEvent(ev))) return;
+      await reply(ev, [textMsg(T.notGroup)], { result: 'not-group', source: src.type === 'room' ? 'room' : 'user' });
+      return;
+    }
+    const gid = src.groupId;
+    if(!GROUP_ID_RE.test(gid || '')){ log('bad-group-id', {}); return; }
+    const gid4 = gid.slice(-4);
+    const dbDown = async code => {
+      log(rp.step, { result: 'db-down', gid4, code });
+      await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' });
+    };
+    if(rateLimited('group:' + gid)){ log('rate-limited', { gid4 }); return; }
+    if(!(await claimEvent(ev))) return;
+
+    let group;
+    try { const s = await dbq(db.collection('lineGroups').doc(gid).get()); group = s.exists ? (s.data() || {}) : null; }
+    catch(e){ await dbDown(errCode(e)); return; }
+    if(!(group && group.status === 'approved')){
+      const t = nowMs(), last = notices.get(gid);
+      if(last !== undefined && t - last < NOTICE_EVERY_MS){ log('not-allowed-quiet', { gid4 }); return; }
+      notices.set(gid, t); trimMap(notices, 500);
+      if(group) await touchLastSeen(gid, gid4);
+      const isPending = !!group && group.status === 'pending' && /^[A-Z0-9]{4}$/.test(str(group.code));
+      await reply(ev, [textMsg(isPending ? T.pending(group.code) : T.denied)], { gid4, result: 'not-allowed' });
+      return;
+    }
+    await touchLastSeen(gid, gid4);
+    if(!totalBranches.length){
+      log(rp.step, { result: 'not-enabled', gid4 });
+      await reply(ev, [textMsg(T.totalOff)], { gid4, result: 'not-enabled' });
+      return;
+    }
+    // เช็กงบ + cooldown + ตั้ง cooldown แบบ synchronous (ไม่มี await คั่น) ก่อนเริ่มอ่าน (TS1 / MS-S2 / MS-S3)
+    const tc = nowMs(), last = rp.cooldown.get(gid);
+    if(last !== undefined && tc - last < rp.cooldownMs){ log(rp.step, { result: 'cooldown', gid4 }); return; }
+    const left = (deadlineAt || Infinity) - tc - REPLY_RESERVE_MS;
+    if(left < TOTAL_MIN_BUDGET_MS){ await dbDown('no-budget'); return; }
+    rp.cooldown.set(gid, tc); trimMap(rp.cooldown, 500);
+    const n = now();
+    let r;
+    try { r = await withTimeout(rp.read(n), Math.min(dbTimeoutMs, left)); }
+    catch(e){ await dbDown(errCode(e)); return; }
+    const pick = FLEX.pickFlex([() => rp.flex(r)], FLEX.validateFlexMessage);
+    let out = pick.message;
+    if(!out){
+      try { out = textMsg(rp.text(r)); } catch(e){ await dbDown('text-error'); return; }
+    }
+    const info = { result: r.truncated ? 'truncated' : 'ok', gid4, n: totalBranches.length, rows: r.rows, ms: nowMs() - t0,
+      fmt: pick.message ? 'flex' : 'text' };
+    if(!pick.message) info.why = pick.why;
+    log(rp.step, info);
+    await reply(ev, [out], { gid4, result: rp.step });
   }
 
   // lastSeenAt ไม่เกินชั่วโมงละครั้งต่อกลุ่ม (S3 ง) · update() ไม่สร้างเอกสารใหม่

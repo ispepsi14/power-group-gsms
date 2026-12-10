@@ -1,5 +1,5 @@
 // บอทสรุปยอดอนุมัติ — ต่อ I/O ทั้งหมด (backend.md ข้อ 1.6 / 4 / 8 · spec ข้อ 12 · security S-1..S-22)
-// createApprovalBot(deps) -> { onJobWritten, flush, evening } · index.js แค่ห่อด้วย onDocumentWritten / onSchedule
+// createApprovalBot(deps) -> { onJobWritten, flush, evening, morning } · index.js แค่ห่อด้วย onDocumentWritten / onSchedule
 //
 // กติกาที่ไฟล์นี้ต้องรักษา (ห้ามถอด):
 //  - การเขียนใบงานเกือบทั้งหมดจบที่ diffApproval แบบ 0 I/O (AC-10) · สาขานอกรายชื่อจบก่อนนั้นอีก (S-14)
@@ -21,6 +21,8 @@ const V = require('./eveningSummary.js');
 const { branchName } = require('./approvalConfig.js');
 const F = require('./approvalFormat.js');
 const X = require('./approvalFlex.js');
+const XM = require('./approvalFlexMore.js');
+const MS = require('./morningSummary.js');
 
 const JOB_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
@@ -34,6 +36,8 @@ const VEHICLE_FIELDS = ['plate', 'brand', 'model'];
 // ขั้นลดขนาดการ์ดก่อนตกไป text (FB5): รถ 5 -> 3 -> 0 · ทะเบียนรถเคลม 5 -> 0
 const DIGEST_STEPS = [{ list: 5, plates: 5 }, { list: 3, plates: 5 }, { list: 0, plates: 5 }, { list: 0, plates: 0 }];
 const EVENING_STEPS = DIGEST_STEPS;
+// สรุปเช้ากินเพดานรายวันได้ถึง dailyPushCap − ค่านี้ (ช่องท้ายเก็บไว้ให้ MSG-A · MS-S6) · MSG-B (evening) ไม่ใช้เพดานนี้
+const MORNING_CAP_RESERVE = 5;
 
 function errCode(e){
   const c = e && e.code;
@@ -376,7 +380,62 @@ function createApprovalBot(deps){
     }
   }
 
-  return { onJobWritten, flush, evening };
+  // ---------------------------------------------------------------- สรุปเช้า 08:30 + รถค้างเกิน staleDays (line-bot-more-commands F4/F2 · MB6)
+  // ลำดับ (ต่างจาก evening โดยเจตนา): gate (ธงเดือน + กลุ่ม) -> create apprMorn_<day> (กันซ้ำ) -> อ่าน -> ไม่มีข้อมูล = ไม่ส่ง
+  //   -> cap tx (เว้น MORNING_CAP_RESERVE ช่องท้ายไว้ให้ MSG-A ของวัน · MS-S6) -> ประกอบ -> push 1 ครั้ง (429 = ธงเดือนตัวเดิม)
+  // ธงมี = ไม่สร้างเอกสารกันซ้ำ · create ก่อน cap = 2 instance ไม่กิน cap 2 ครั้ง (QP1 / QP5)
+  async function morning(){
+    try {
+      if(config.morningPushEnabled !== true) return { result: 'not-enabled' };
+      const t0 = Date.now();
+      const n = now(), day = C.thaiDayKey(n), nIso = n.toISOString();
+      const g = await gate(n);
+      if(g) return { result: g };
+      try { await dbq(stateRef('apprMorn_' + C.dayId(day)).create({ at: nIso, expireAt: dayExpire(day) })); }
+      catch(e){
+        if(isAlreadyExists(e)) return { result: 'duplicate' };
+        L('db-error', { code: errCode(e), at: 'morning-claim' });
+        return { result: 'db-error' };
+      }
+      const staleDays = Number.isInteger(config.staleDays) && config.staleDays >= 1 ? config.staleDays : 3;
+      let secs;
+      try { secs = await Promise.all(branches.map(b => MS.readMorningBranch(dbq, branchCol, b, day, staleDays))); }
+      catch(e){ L('db-error', { code: errCode(e), at: 'morning' }); return { result: 'db-error' }; }
+      if(!secs.some(MS.hasData)){ L('nothing', { n: branches.length }); return { result: 'nothing' }; }
+      secs.forEach(s => { if(s.truncated) L('carry-truncated', { branch: s.b }); });
+
+      const capRef = stateRef('apprCap_' + C.dayId(day));
+      const capMax = Math.max(1, config.dailyPushCap - MORNING_CAP_RESERVE);
+      let capOk;
+      try {
+        capOk = await dbq(db.runTransaction(async tx => {
+          const s = await tx.get(capRef);
+          const used = s.exists ? (Number((s.data() || {}).n) || 0) : 0;
+          if(used >= capMax) return false;
+          tx.set(capRef, { n: used + 1, expireAt: dayExpire(day) });
+          return true;
+        }));
+      } catch(e){ L('db-error', { code: errCode(e), at: 'cap' }); return { result: 'db-error' }; }
+      if(!capOk){ L('cap', { n: config.dailyPushCap }); return { result: 'cap' }; }
+
+      const asCar = j => ({ vehicleId: j.vehicleId, queueNo: j.queueNo, jobNumber: j.jobNumber, amt: 0, kind: 'n', bad: false });
+      let nCars = 0;
+      for(const s of secs){
+        s.apptCars = await readCars(s.b, s.appts.slice(0, CARS_PER_SECTION).map(asCar), false);
+        s.staleCars = await readCars(s.b, s.stale.slice(0, CARS_PER_SECTION).map(asCar), false);
+        nCars += s.stale.length;
+      }
+      const o = { now: n, today: day, staleDays, sections: secs };
+      const pick = chooseMessages([() => XM.buildMorningFlex(o, S)], [{ type: 'text', text: MS.morningText(o) }]);
+      const r = await pushMessages(pick, n, branches, nCars, t0);
+      return { result: r.result };
+    } catch(e){
+      L('error', { code: errCode(e), at: 'morning' });
+      return { result: 'error' };
+    }
+  }
+
+  return { onJobWritten, flush, evening, morning };
 }
 
 module.exports = { createApprovalBot };

@@ -79,6 +79,8 @@ if(lineBotEnabled()){
     now: () => new Date(),
     log: (msg, info) => logger.info(msg, info),
     totalCommandEnabled: lineCfg.totalCommandEnabled === true,
+    monthCommandEnabled: lineCfg.monthCommandEnabled === true,       // !ยอดเดือน (line-bot-more-commands)
+    pendingCommandEnabled: lineCfg.pendingCommandEnabled === true,   // !ค้าง
     approvalConfig: approvalCfg
   });
 
@@ -158,6 +160,11 @@ if(approvalCfg.enabled){
   }
   // สรุปเย็น 18:30 เวลาไทย
   exports.approvalEvening = onSchedule(Object.assign({ schedule: '30 18 * * *' }, scheduleOpts), () => bot.evening());
+  // สรุปเช้า 08:30 + รถค้างเกิน staleDays (push เดียว · line-bot-more-commands) · export เฉพาะ morningPushEnabled === true
+  // ปิดทีหลัง: เอา export ออกแล้ว deploy --only ไม่ลบตัวเก่า -> เจ้าของต้องสั่ง functions:delete approvalMorning เอง (MB7)
+  if(approvalCfg.morningPushEnabled === true){
+    exports.approvalMorning = onSchedule(Object.assign({ schedule: '30 8 * * *' }, scheduleOpts), () => bot.morning());
+  }
 }
 
 // หน้า ?reception ค้นรถของลูกค้า (bugfix-sweep K3 ขั้นที่ 1 · 24 ต.ค. 2569) — ตรรกะใน lib/lookupMyCar.js

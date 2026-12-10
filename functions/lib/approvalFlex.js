@@ -428,3 +428,6 @@ function buildTotalFlex(o, S){
 module.exports = { CLAIM, LIMITS, PLATES_MAX, flexBytes, validateFlexMessage, withinInternal, pickFlex, approvedAmt,
   notQuotedText, notQuotedShort, sumNotQuoted,
   buildDigestFlex, buildEveningFlex, buildTotalFlex };
+// ชิ้นส่วนการ์ดชุดเดียวกันให้ approvalFlexMore.js (line-bot-more-commands MB9) · ห้ามมีชุดสี/ตัวตรวจชุดที่สอง
+module.exports.parts = Object.freeze({ COLOR, PEARL_TONE, ELLIPSIS, txt, row, note, indent, separator, subhead, warnBox,
+  header, realtimeHeader, bubble, footer, vGrad, message, branchColor, bodyTone, claimRow });
