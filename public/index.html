@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.2.0";
+  const APP_VERSION = "6.2.1";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3638,6 +3638,21 @@
               2. สวิตช์แยก functions/approvalbot.config.json (ค่าที่ commit = ปิด) · groupId อยู่ใน Secret Manager · สมุดอยู่ lineBotState (มี expireAt)
               3. scripts/extract-line-shared.js คัด jobBestPrice จาก index.html ไป functions/shared/lineSummary.js (ไม่เขียนสูตรเงินซ้ำ)
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/line-approval-bot.guard.js
+     v6.2.1 — เลขคิวที่หายต้องตามรอยได้ (2026-12-10) · งาน queue-gap-trace (docs/specs/queue-gap-trace.md) · minVersion 6.2.1
+              1. ตัวนับ config/queueCounter จดเพิ่ม lastBy/lastPage/lastAid/lastAt/lastN + issued[] (60 รายการล่าสุด รีเซ็ตรายวัน)
+                 ชื่อแสดง + สาขาเท่านั้น (ไม่มีอีเมล/uid) · ค่าที่อ่านมาเพี้ยนถูกคัดทิ้ง ไม่ทำให้ transaction ล้ม · คิดค่าทั้งหมดก่อน runTransaction (B5)
+              2. aid = QUEUE_PAGE_ID + '.' + ลำดับ (B1) · inflight มี aid · รีโหลดระหว่างจองแล้วตัวนับยืนยันว่าเลขบนสุดเป็นของเรา
+                 (lastPage+lastAid+lastN===n · อ่านแบบ source:'server') = ถือเลขนั้นไว้ ใบที่ใช้มี queueRecovered · ถูกจองต่อแล้ว = dropped
+                 ไม่ได้ commit = ไม่นับอะไร · อ่านไม่ได้ = abandoned แบบเดิม · reject "อาจ commit แล้ว" ในหน้าเดิม: เลขบนสุดเป็นของเรา = ถือเลข
+                 ไม่ใช่ = นับแบบ 6.1.6 (dropped ถ้ารู้เลข ไม่งั้น abandoned)
+              3. เลขที่ทิ้ง (ใช้กับฟอร์มใหม่ไม่ได้ / สองแท็บ / เลขกู้ที่ใช้ไม่ได้) คืนให้ตัวนับเมื่อยังเป็นเลขบนสุดของเราเท่านั้น
+                 และไม่มีใบวันนี้ใช้เลขนั้นหรือเลขที่สูงกว่า (B2/B3) · การจองถัดไปรอการคืนก่อน · ดันตัวนับจากเลขที่ใส่เอง ตั้ง lastAid '' lastN 0
+              4. รับรถแล้ว flushState ทันที (ยกเลิก saveTimer ที่ค้าง) ไม่รอ 250ms · แก้เลขคิวในหน้างานเขียน editLog "แก้เลขคิว: …"
+                 ล้างถังขยะทั้งหมดเขียน editLog "ลบถาวรจากถังขยะ N ใบ" · ตาราง editLog ป้าย purge = "ลบถาวร" (คอลัมน์ 72px)
+              5. แอดมิน หน้ารายการงานวันนี้: แถบ "คิววันนี้ไม่มีรถ: …" (get ตัวนับครั้งเดียวต่อจำนวนใบวันนี้ ไม่ใช้ onSnapshot)
+                 แตะ = กล่องบอกว่าเลขนั้นออกให้ใคร เมื่อไร (escape ทุกค่า) → ปุ่มไปบันทึกการแก้ไข · พนักงานไม่เห็น
+              ยังไม่ทำ: log ของปุ่ม "ลบถาวร" ทีละใบ (purgeJob ถูกล็อก hash ใน tests/stock.guard.js — รอเจ้าของอนุมัติ)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / buildConfigPayload / firestore.rules · เทสต์: tests/queue-gap-trace.guard.js
               -->
 
 
@@ -5327,6 +5342,27 @@
     color:var(--text); font-size:12.5px; line-height:1.55; padding:4px 4px 4px 12px;
   }
   .q-old-note > span{flex:1; min-width:0;}
+  /* v6.2.1 queue-gap-trace U2 — แถบ "คิววันนี้ไม่มีรถ" (แอดมิน) · ข้อมูลให้ตรวจ ไม่ใช่ error: ไม่ใช้สีแดง ไม่ใช้พื้น --hazard เต็มแถบ */
+  .qgap-note{
+    display:flex; align-items:center; gap:8px; width:100%; min-height:44px; box-sizing:border-box;
+    margin:0 0 10px; padding:10px 12px; text-align:left; cursor:pointer;
+    background:var(--surface); border:1px solid var(--border); border-left:3px solid var(--hazard); border-radius:var(--radius);
+    color:var(--text); font-family:inherit; font-size:13.5px; font-weight:600; line-height:1.5;
+  }
+  .qgap-note:active{background:var(--surface-2);}
+  .qgap-note > svg{flex-shrink:0;}
+  .qgap-note > svg:first-child{color:var(--hazard);}
+  .qgap-text{flex:1; min-width:0;}
+  .qgap-text .mono{font-family:var(--font-mono); font-weight:700; color:var(--text);}
+  .qgap-more{flex-shrink:0; color:var(--text-2); font-size:12.5px; font-weight:500;}
+  @media (max-width:600px){ .qgap-more{display:none;} }
+  .qgap-head{font-weight:700; font-size:15px; color:var(--text);}
+  .qgap-sub{color:var(--text-2); font-size:13px; line-height:1.5; margin:4px 0 10px;}
+  .qgap-list{max-height:50vh; overflow-y:auto; border-top:1px solid var(--border);}
+  .qgap-row{display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--border); font-size:13.5px; line-height:1.5;}
+  .qgap-q{flex-shrink:0; min-width:56px; font-weight:700;}
+  .qgap-who{flex:1; min-width:0; color:var(--text);}
+  .qgap-at{display:block; color:var(--text-2); font-size:12.5px;}
   .q-old-x{
     flex-shrink:0; width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center;
     background:none; border:0; border-radius:8px; color:var(--text-2); cursor:pointer;
@@ -19088,11 +19124,64 @@ function serverStamp(){
    R1 — ฟังก์ชันใน runTransaction ไม่มี side effect (SDK รันซ้ำได้) ทุกอย่างทำใน .then ของผู้เรียก
    reserveQueueNo คงไว้คืนเลขอย่างเดียว (เทสต์ rguard/qguard เรียกตรง) */
 function reserveQueueNo(){ return reserveQueueNoInfo().then(r => r.n); }
-function reserveQueueNoInfo(){
+
+/* v6.2.1 queue-gap-trace 3.1 — บันทึกที่ตัวนับ: ใครได้เลขไหน จากหน้าไหน เมื่อไร
+   lastBy/lastPage/lastAid/lastAt/lastN + issued[] ({n,by,page,at} + m:true ใส่เอง / rel:true คืนเลข) 60 รายการล่าสุด รีเซ็ตรายวัน
+   - ชื่อแสดง + สาขาเท่านั้น (S3: ไม่มีอีเมล/uid/เบอร์) · ค่าที่อ่านจากตัวนับเพี้ยน = คัดทิ้งรายตัว ไม่ทำให้ transaction ล้ม (กฎไม่ตรวจรูปร่าง)
+   - B5: by/page คิดก่อนเรียก runTransaction · ฟังก์ชันใน tx คิดจาก snap + ค่าคงที่เท่านั้น
+   - B2: lastN = เลขที่ออกจริงครั้งล่าสุดของ 6.2.1 · 6.2.0 ไม่เขียน lastN ดังนั้นการจอง/ดันของ 6.2.0 หลังจากนั้นทำให้ n !== lastN
+     กู้/คืนต้องตรงครบ day + n === lastN + lastPage + lastAid (ไม่ตรง = ไม่ทำ — ฝั่งปลอดภัย)
+   ทุกค่าในนี้ใครที่ hasAccess() ก็ปลอมได้ (S1) — เป็นร่องรอยช่วยไล่ ไม่ใช่หลักฐาน · ผู้แสดงต้อง escape เสมอ (S2) */
+var QUEUE_ISSUED_MAX = 60;
+function queueStr(v, max){ return typeof v === 'string' ? v.slice(0, max) : ''; }
+function queueIssuerLabel(){
+  let name = '';
+  try{
+    name = String((currentUser && currentUser.name) || '').trim();
+    const em = String((currentUser && currentUser.email) || '');
+    // S3 — ไม่มีชื่อในโปรไฟล์ แอปใช้ส่วนหน้าอีเมลแทน → ห้ามขึ้นตัวนับ
+    if(name && (name.indexOf('@') >= 0 || (em && name === em.split('@')[0]))) name = '';
+  }catch(e){ name = ''; }
+  let br = '';
+  try{ br = String(branchName() || '').trim().slice(0, 20); }catch(e){ br = ''; }
+  const suffix = br ? ' · ' + br : '';
+  return ((name || 'ไม่มีชื่อผู้ใช้').slice(0, Math.max(1, 40 - suffix.length)) + suffix).slice(0, 40);
+}
+function queueTrailWho(){
+  return { by: queueIssuerLabel(), page: String(QUEUE_PAGE_ID || '').slice(0, 64) };
+}
+function cleanQueueIssued(raw){
+  if(!Array.isArray(raw)) return [];
+  const out = [];
+  raw.forEach(e => {
+    if(!e || typeof e !== 'object' || Array.isArray(e)) return;
+    if(!queueIntIn(e.n, 1, QUEUE_NO_MAX)) return;
+    const o = { n: e.n, by: queueStr(e.by, 40), page: queueStr(e.page, 24), at: queueStr(e.at, 40) };
+    if(e.m === true) o.m = true;
+    if(e.rel === true) o.rel = true;
+    out.push(o);
+  });
+  return out;
+}
+// kind: '' = ออกเลข (lastAid = aid, lastN = n) · 'm' = ดันจากเลขที่ใส่เอง · 'rel' = คืนเลข (สองแบบหลัง lastAid '' lastN 0)
+function queueTrailFields(d, useDay, who, n, kind, aid){
+  const at = nowIso();
+  const e = { n: n, by: who.by, page: who.page.slice(0, 24), at: at };
+  if(kind === 'm') e.m = true;
+  if(kind === 'rel') e.rel = true;
+  const base = (d && d.day === useDay) ? cleanQueueIssued(d.issued) : [];   // ขึ้นวันใหม่ = เริ่ม array ใหม่
+  return {
+    lastBy: who.by, lastPage: who.page, lastAid: kind ? '' : queueStr(aid, 64), lastAt: at,
+    lastN: kind ? 0 : n,
+    issued: base.slice(-(QUEUE_ISSUED_MAX - 1)).concat([e])
+  };
+}
+function reserveQueueNoInfo(aid){
   if(!db) return Promise.reject(new Error('no-db'));
   const ref = queueCounterRef();
   const day = queueDayKey();
   const seed = maxQueueNoToday();
+  const who = queueTrailWho();   // B5 — คิดก่อน transaction
   return db.runTransaction(tx =>
     tx.get(ref).then(snap => {
       const d = (snap.exists && snap.data()) || {};
@@ -19113,6 +19202,7 @@ function reserveQueueNoInfo(){
       const payload = { day: useDay, n: next, at: nowIso() };
       const st = serverStamp();
       if(st) payload.atServer = st;
+      Object.assign(payload, queueTrailFields(d, useDay, who, next, '', aid));   // v6.2.1 3.1
       tx.set(ref, payload, { merge: true });
       return { n: next, day: useDay };
     })
@@ -19121,22 +19211,93 @@ function reserveQueueNoInfo(){
 
 /* คืนเลขเมื่อพนักงานทิ้งฟอร์ม คืนได้เฉพาะเลขล่าสุดเท่านั้น — ถ้ามีคนจองต่อไปแล้ว
    ต้องปล่อยให้เป็นรูโหว่ ดีกว่าไปลดตัวนับจนไปชนเลขที่เครื่องอื่นถืออยู่
-   v6.1.5 queue-on-save — ไม่มีผู้เรียกในแอปแล้ว (ฟอร์มไม่จองเลข · ร่างรุ่นเก่าทิ้งเลขโดยไม่คืน ตาม decisions.md) */
-function releaseQueueNo(no){
+   v6.1.5 queue-on-save — ร่างรุ่นเก่ายังทิ้งเลขโดยไม่คืน ตาม decisions.md (C3)
+   v6.2.1 queue-gap-trace 3.3 — ผู้เรียก: releaseDroppedQueueNo (เลขที่ถือแล้วถูกทิ้ง) ที่เดียว
+   ลดเฉพาะเมื่อ day ตรง + n === lastN === เลขนี้ + lastPage/lastAid ตรงกับความพยายามที่ได้เลขนี้ (B1/B2)
+   ไม่ตรง / ออฟไลน์ = ไม่ทำอะไร (ยังเป็นรู แต่ diag dropped + issued บอกว่าออกให้ใคร) · คืน Promise<boolean> ไม่ reject
+   ฟังก์ชันใน tx ไม่มี side effect (B5) — คืน true/false ให้ผู้เรียกจดเอง */
+function releaseQueueNo(no, aid, pageId){
   const n = parseInt(no, 10);
-  if(!db || !isFinite(n)) return Promise.resolve();
-  const ref = queueCounterRef();
+  const a = queueStr(aid, 64), pg = queueStr(pageId, 64);
+  if(!db || !queueIntIn(n, 1, QUEUE_NO_MAX) || !a || !pg) return Promise.resolve(false);
   const day = queueDayKey();
-  return db.runTransaction(tx =>
-    tx.get(ref).then(snap => {
-      const d = (snap.exists && snap.data()) || {};
-      // v4.3.4 Q7 — เทียบกับวันที่ตัวนับถืออยู่จริง ด้วยกฎเดียวกับตอนจอง
-      const useDay = queueDayForCounter(d, day);
-      if(d.day === useDay && Number(d.n) === n){
-        tx.set(ref, { day: useDay, n: n - 1, at: nowIso() }, { merge: true });
-      }
-    })
-  ).catch(() => {});
+  const who = queueTrailWho();
+  return Promise.resolve().then(() => {
+    const ref = queueCounterRef();
+    return db.runTransaction(tx =>
+      tx.get(ref).then(snap => {
+        const d = (snap.exists && snap.data()) || {};
+        // v4.3.4 Q7 — เทียบกับวันที่ตัวนับถืออยู่จริง ด้วยกฎเดียวกับตอนจอง
+        const useDay = queueDayForCounter(d, day);
+        if(!(d.day === useDay && d.n === n && d.lastN === n && d.lastPage === pg && d.lastAid === a)) return false;
+        const payload = { day: useDay, n: n - 1, at: nowIso() };
+        const st = serverStamp();
+        if(st) payload.atServer = st;
+        Object.assign(payload, queueTrailFields(d, useDay, who, n, 'rel'));
+        tx.set(ref, payload, { merge: true });
+        return true;
+      })
+    );
+  }).then(r => r === true, () => false);
+}
+
+/* v6.2.1 3.3 + B3 — เลขที่ถือแล้วถูกทิ้ง: คืนเฉพาะเลขที่ยังไม่มีใบวันนี้ใช้ (ไม่งั้นเครื่องที่ยังไม่เห็นใบนั้นออกเลขซ้ำ)
+   การจองครั้งถัดไปของหน้านี้รอการคืนนี้ก่อน (queueReleasePending) ลำดับบนตัวนับจึงเป็น คืน → จอง */
+var queueReleasePending = null;
+function releaseDroppedQueueNo(h){
+  if(!h || !queueIntIn(h.n, 1, QUEUE_NO_MAX) || !h.aid || !h.pageId) return;
+  if(queueNoTakenToday(String(h.n))) return;
+  if(h.n <= maxQueueNoToday()) return;   // มีใบวันนี้คิวสูงกว่าแล้ว = ตัวนับเลยเลขนี้ไปแน่ ไม่ต้องเปิด transaction เปล่า
+  const p = releaseQueueNo(h.n, h.aid, h.pageId).then(r => r, () => false);
+  queueReleasePending = p;
+  p.then(() => { if(queueReleasePending === p) queueReleasePending = null; });
+}
+function queueWaitRelease(){
+  const p = queueReleasePending;
+  if(!p) return Promise.resolve();
+  return new Promise(res => {
+    let t = null;
+    try{ t = setTimeout(res, QUEUE_ISSUE_TIMEOUT_MS); }catch(e){}
+    p.then(() => { try{ if(t) clearTimeout(t); }catch(e){} res(); });
+  });
+}
+
+/* v6.2.1 3.2 + B4 — อ่านตัวนับจากเซิร์ฟเวอร์ (ไม่ใช่ cache: compat get() ตอนออฟไลน์คืน cache เงียบ ๆ) + หมดเวลา
+   ใช้ตอนกู้เลข / ตรวจ reject "อาจ commit แล้ว" / แถบรูคิวของแอดมิน (get ครั้งเดียว ไม่ใช้ onSnapshot — B6) */
+function readQueueCounterServer(){
+  return new Promise((res, rej) => {
+    let done = false, t = null;
+    const fin = (f, v) => { if(done) return; done = true; try{ if(t) clearTimeout(t); }catch(e){} f(v); };
+    try{ t = setTimeout(() => { const e = new Error('queue counter read timeout'); e.code = 'deadline-exceeded'; fin(rej, e); }, QUEUE_ISSUE_TIMEOUT_MS); }catch(e){}
+    Promise.resolve().then(() => queueCounterRef().get({ source: 'server' }))
+      .then(snap => {
+        const d = (snap && snap.exists && typeof snap.data === 'function') ? snap.data() : null;
+        fin(res, (d && typeof d === 'object') ? d : {});
+      }, err => fin(rej, err));
+  });
+}
+// เลขบนสุดของตัวนับเป็นของความพยายามนี้จริงไหม (B1/B2) — คืน n หรือ 0
+function queueCounterTopFor(c, pageId, aid, dday){
+  if(!c || !pageId || !aid) return 0;
+  const useDay = queueDayForCounter(c, dday);
+  if(c.day !== useDay) return 0;
+  if(!queueIntIn(c.n, 1, QUEUE_NO_MAX) || c.lastN !== c.n) return 0;
+  if(c.lastPage !== String(pageId).slice(0, 64) || c.lastAid !== String(aid).slice(0, 64)) return 0;
+  return c.n;
+}
+// commit แล้วแต่มีคนจองต่อ: issued มีเลขที่ออกให้หน้านั้นหลังเวลาเริ่ม (ไม่นับ m/rel) — คืนเลขล่าสุด หรือ 0
+function queueIssuedLostFor(c, pageId, at, dday){
+  if(!c || !pageId) return 0;
+  if(c.day !== queueDayForCounter(c, dday)) return 0;
+  const pg = String(pageId).slice(0, 24);
+  const t0 = Date.parse(at || '');
+  let n = 0;
+  cleanQueueIssued(c.issued).forEach(e => {
+    if(e.m || e.rel || e.page !== pg) return;
+    if(isFinite(t0) && !(Date.parse(e.at) >= t0)) return;
+    n = e.n;
+  });
+  return n;
 }
 
 /* ===========================================================================
@@ -19234,7 +19395,8 @@ function parseQueueHeld(raw){
     at: typeof d.at === 'string' ? d.at.slice(0, 40) : '',
     pageId: typeof d.pageId === 'string' ? d.pageId.slice(0, 64) : '',
     formGen: Number.isInteger(d.formGen) ? d.formGen : -1,
-    aid: typeof d.aid === 'string' ? d.aid.slice(0, 64) : ''
+    aid: typeof d.aid === 'string' ? d.aid.slice(0, 64) : '',
+    rec: d.rec === true   // v6.2.1 3.2 — เลขที่กู้จากตัวนับ → ใบงาน queueRecovered
   };
 }
 // R2 — วันที่ใช้เลขได้: วันของตัวนับ หรือวันของเครื่องตอนเริ่ม (ข้ามเที่ยงคืนแล้ว = ใช้ไม่ได้)
@@ -19308,18 +19470,51 @@ function checkAbandonedQueueInflight(){
   if(raw == null) return;
   const d = queueJsonObj(raw);
   if(d && d.pageId === QUEUE_PAGE_ID) return;   // ของหน้านี้เอง ยังรออยู่
-  queueLsDel(keys.infl);
-  if(d && d.day === queueDayKey()) bumpQueueDiag(keys, 'abandoned');
+  queueLsDel(keys.infl);   // B4 — claim แบบ synchronous ก่อน async (เรียกซ้อน = ครั้งที่สองไม่เจอ)
+  if(!d || d.day !== queueDayKey()) return;
+  /* v6.2.1 queue-gap-trace 3.2 — ถามตัวนับ (เซิร์ฟเวอร์) ว่าความพยายามของหน้าก่อน commit ไหม
+     1) ยังเป็นเลขบนสุดของเรา = ถือเลขนั้นไว้ (กฎฟอร์มใหม่ · ไม่ใส่ queueIssuedHere) · 2) commit แล้วมีคนจองต่อ = dropped
+     3) ไม่ได้ commit = ไม่นับ · อ่านไม่ได้ = abandoned แบบ 6.2.0 · inflight ของ 6.2.0 (ไม่มี aid) = abandoned แบบเดิม */
+  const pageId = queueStr(d.pageId, 64), aid = queueStr(d.aid, 64), at = queueStr(d.at, 40), dday = d.day;
+  if(!pageId || !aid){ bumpQueueDiag(keys, 'abandoned'); return; }
+  readQueueCounterServer().then(c => {
+    const n = queueCounterTopFor(c, pageId, aid, dday);
+    if(n){
+      storeQueueHeld(keys, { day: c.day, dday: dday, n: n, at: nowIso(), pageId: pageId, formGen: -1, aid: aid, rec: true });
+      safeRender();
+      return;
+    }
+    const lost = queueIssuedLostFor(c, pageId, at, dday);
+    if(lost) bumpQueueDiag(keys, 'dropped', lost);
+  }, () => { bumpQueueDiag(keys, 'abandoned'); });
+}
+// v6.2.1 3.2 — reject "อาจ commit แล้ว" ในหน้าเดิม: ตรวจตัวนับก่อนนับ abandoned (QG13)
+function verifyQueueAttempt(a){
+  readQueueCounterServer().then(c => {
+    const n = queueCounterTopFor(c, QUEUE_PAGE_ID, a.aid, a.dday);
+    if(n){
+      queueIssuedHere.set(a.aid, n);   // ได้จาก transaction ของหน้านี้จริง
+      storeQueueHeld(a.keys, { day: c.day, dday: a.dday, n: n, at: nowIso(), pageId: QUEUE_PAGE_ID, formGen: a.formGen, aid: a.aid, rec: true });
+      if(view.tab === 'checkin') safeRender();
+      return;
+    }
+    // หน้าเดิม: ไม่เจอเลขบนสุดของเรา = นับแบบ 6.1.6 (commit แล้วมีคนจองต่อ = dropped รู้เลข · ไม่เจอร่องรอย/อ่านไม่ได้ = abandoned)
+    const lost = queueIssuedLostFor(c, QUEUE_PAGE_ID, a.at, a.dday);
+    if(lost) bumpQueueDiag(a.keys, 'dropped', lost); else bumpQueueDiag(a.keys, 'abandoned');
+  }, () => { bumpQueueDiag(a.keys, 'abandoned'); });
 }
 
 /* R7 — เก็บเลขที่ได้ · ถ้ามีเลขวันเดียวกันที่ต่างกันถืออยู่แล้ว (อีกแท็บ) ห้ามทับเงียบ: เก็บตัวต่ำ อีกตัวนับ dropped */
 function storeQueueHeld(keys, h){
   const cur = parseQueueHeld(queueLsGet(keys.held));
   if(cur && cur.n !== h.n && (cur.day === h.day || cur.dday === h.dday)){
-    if(cur.n < h.n){ bumpQueueDiag(keys, 'dropped', h.n); return; }
+    if(cur.n < h.n){ bumpQueueDiag(keys, 'dropped', h.n); releaseDroppedQueueNo(h); return; }   // v6.2.1 3.3 (QG18)
     bumpQueueDiag(keys, 'dropped', cur.n);
+    releaseDroppedQueueNo(cur);
   }
-  queueLsSet(keys.held, JSON.stringify(h));
+  const o = Object.assign({}, h);
+  if(o.rec !== true) delete o.rec;
+  queueLsSet(keys.held, JSON.stringify(o));
 }
 
 /* S2 — ดึงเลขที่ถือ: อ่าน-ตรวจ-ลบ ในจังหวะ synchronous เดียว (ก้อนเดียวกับธง A7)
@@ -19329,7 +19524,7 @@ function takeQueueHeld(){
   const h = readQueueHeld(keys);
   if(!h) return null;
   queueLsDel(keys.held);
-  if(!queueHeldUsable(h)){ bumpQueueDiag(keys, 'dropped', h.n); return null; }
+  if(!queueHeldUsable(h)){ bumpQueueDiag(keys, 'dropped', h.n); releaseDroppedQueueNo(h); return null; }   // v6.2.1 3.3
   return { h: h, keys: keys };
 }
 
@@ -19344,11 +19539,14 @@ function queueIssueMaybeCommitted(err){
    R4 — คีย์ localStorage คิดตอนเริ่ม ใช้ชุดเดิมตอน settle · handler หลักผูกครั้งเดียวตอนสร้าง */
 function startQueueAttempt(){
   const keys = queueLocalKeys();
-  const a = { keys: keys, formGen: ciFormGen, timedOut: false, promise: null, aid: 'a' + (++queueAttemptSeq) };
-  queueLsSet(keys.infl, JSON.stringify({ day: queueDayKey(), at: nowIso(), pageId: QUEUE_PAGE_ID }));
+  // v6.2.1 B1 — aid ไม่ซ้ำข้ามหน้า/เครื่อง (เดิม 'a1','a2' … ซ้ำกันทุกการโหลด) · inflight จด aid + เวลาเริ่ม (3.2)
+  const dday = queueDayKey(), at = nowIso();
+  const a = { keys: keys, formGen: ciFormGen, timedOut: false, promise: null, aid: QUEUE_PAGE_ID + '.' + (++queueAttemptSeq), dday: dday, at: at };
+  queueLsSet(keys.infl, JSON.stringify({ day: dday, at: at, pageId: QUEUE_PAGE_ID, aid: a.aid }));
   queueAttempt = a;
   // R12 — reserveQueueNoInfo() throw แบบ synchronous ได้ (queueCounterRef ตอน activeBranch === null)
-  a.promise = Promise.resolve().then(() => reserveQueueNoInfo()).then(
+  // v6.2.1 3.3 — รอการคืนเลขที่เพิ่งทิ้งก่อน (คืน → จอง) · ไม่มีการคืนค้าง = เหมือนเดิม
+  a.promise = queueWaitRelease().then(() => reserveQueueNoInfo(a.aid)).then(
     r => { onQueueAttemptDone(a, r, null); },
     err => { onQueueAttemptDone(a, null, err); });
   return a;
@@ -19360,7 +19558,7 @@ function onQueueAttemptDone(a, r, err){
     if(queueIntIn(r.n, 1, QUEUE_NO_MAX)) queueIssuedHere.set(a.aid, r.n);   // S3 — จำก่อนเขียน held
     storeQueueHeld(a.keys, { day: r.day, dday: r.dday, n: r.n, at: nowIso(), pageId: QUEUE_PAGE_ID, formGen: a.formGen, aid: a.aid });
   } else if(queueIssueMaybeCommitted(err)){
-    bumpQueueDiag(a.keys, 'abandoned');
+    verifyQueueAttempt(a);   // v6.2.1 3.2 — ตรวจตัวนับก่อน (เลขบนสุดเป็นของเรา = ถือเลข · ไม่ใช่ = dropped/abandoned แบบเดิม)
   }
   if(ciIssuing && ciWaitAttempt === a){
     if(r) finishCheckinWait(a);
@@ -19417,7 +19615,7 @@ function finishCheckinWait(a){
 // สร้างใบด้วยเลขที่ดึงมาแล้ว · R11 — สร้างไม่สำเร็จ = คืนเลขกลับ (ถ้ายังไม่มีใบไหนใช้เลขนี้)
 function useQueueHeld(t, late){
   try{
-    return createCheckinJob(String(t.h.n), false, { late: !!late, queueDay: t.h.day });   // v6.1.7 — วันของเลขคิว → เลขใบงาน
+    return createCheckinJob(String(t.h.n), false, { late: !!late, queueDay: t.h.day, recovered: t.h.rec === true });   // v6.1.7 — วันของเลขคิว → เลขใบงาน · v6.2.1 เลขกู้
   }catch(e){
     if(!queueNoTakenToday(String(t.h.n))) queueLsSet(t.keys.held, JSON.stringify(t.h));
     try{ console.error('[queue] สร้างใบงานไม่สำเร็จ', String((e && (e.code || e.name)) || '')); }catch(x){}
@@ -20625,12 +20823,17 @@ function createCheckinJob(queueNo, manual, opts){
     if(qDiag.droppedLast) job.queueDroppedLast = qDiag.droppedLast;
   }
   if(qDiag && qDiag.abandoned > 0) job.queueAbandoned = qDiag.abandoned;
+  if(opts && opts.recovered === true) job.queueRecovered = true;   // v6.2.1 3.2 (K2: boolean เท่านั้น · ไม่ขึ้น board)
   const fullPhotos = view.ci_photos.map(p => p.full).filter(Boolean);
   const coverData = view.ci_photos.length ? (view.ci_photos[0].thumb || view.ci_photos[0].full || '') : '';
   job.jobNumber = checkinJobNumber(queueNo, !!manual, opts && opts.queueDay);
   state.jobs.push(job);
   if(qDiag) queueLsDel(qKeys.diag);
+  /* v6.2.1 queue-gap-trace 3.4 / B7 — ใบงานใหม่ขึ้นเซิร์ฟเวอร์ทันที ไม่รอ debounce 250ms (ปิดแท็บเร็ว = ใบหาย)
+     saveState ล้างแคช + ตั้ง timer แล้วยกเลิก timer ทันที → flushState ทางเดิม (marks/drops/shadow หลัง commit · inflightCreates กันส่งซ้ำ) */
   saveState(true);
+  clearTimeout(saveTimer); saveTimer = null;
+  flushState(false);   // ไม่ขึ้น "บันทึกแล้ว" ทับ "รับรถแล้ว · คิว N" (ล้ม = กล่องเตือนของ flushState เหมือนเดิม)
   savePhotosForJob(job.id, fullPhotos);
   if(coverData) setJobCoverFromDataUrl(job.id, coverData);
   flashToast('รับรถแล้ว · คิว ' + job.queueNo + (manual ? ' (ใส่เอง)' : ''));   // textContent — ไม่ตีความ HTML
@@ -21750,6 +21953,7 @@ function purgeJob(jobId){
   uiConfirm(`ลบถาวร ${v.plate||job.jobNumber}?\n\nรวมรูปภาพทั้งหมด — กู้คืนไม่ได้อีก`, () => {
     const cur = getJob(jobId) || job;
     const thumbPath = cur.thumbPath || '';     // v4.6.9 M3 — อ่านก่อนตัดออกจาก state
+    pushEditLog('purge', cur.jobNumber, v.plate||'-', 'ลบถาวร (คิว ' + (cur.queueNo||'-') + ')');   // v6.2.1 QG26
     state.jobs = state.jobs.filter(j => j.id !== jobId);
     deletePhotosForJob(jobId, thumbPath);
     saveState(true);
@@ -21842,6 +22046,11 @@ function runEmptyTrash(inWin, remote, skipped){
     view.trashBusy = false;
     const done = ids.length + doneRemote;
     const all = ids.length + remote.length;
+    // v6.2.1 queue-gap-trace 3.6 — ร่องรอยการลบถาวรจากถังขยะ (1 รายการสรุป · เขียนหลังกดยืนยันเท่านั้น)
+    if(done > 0){
+      pushEditLog('purge', '-', '-', 'ลบถาวรจากถังขยะ ' + done + ' ใบ');
+      saveState(false);
+    }
     if(failed){
       uiModal({ message: `ลบได้ ${done} จาก ${all} รายการ — เน็ตหลุดหรือระบบปฏิเสธ กดล้างอีกครั้งเพื่อลบที่เหลือ`,
                 okLabel:'รับทราบ', cancelLabel:'ปิด', onOk: () => {} });
@@ -23700,6 +23909,93 @@ function queueBarHtml(dayJobs){
   </div>`;
 }
 
+/* v6.2.1 queue-gap-trace 3.7 / U1–U5 — แถบ "คิววันนี้ไม่มีรถ" ของแอดมิน
+   เลขที่แสดง = 1..n ของตัวนับ (วันตรงวันนี้) ที่ไม่มีใบงานวันนี้ที่ไม่ถูกลบใช้อยู่
+   อ่านตัวนับด้วย get ครั้งเดียวต่อ (สาขา + วัน + จำนวนใบวันนี้) ไม่ใช้ onSnapshot (B6) · ระหว่างรอ/อ่านไม่ได้/วันอื่น = ไม่แสดงอะไร
+   พนักงานไม่อ่านตัวนับและไม่มี DOM (S5) · ค่าจากตัวนับปลอมได้ (S1) → n ต้องเป็นจำนวนเต็ม 1–999 · ทุกข้อความ escape (S2) */
+var queueGapCache = null;     // { key, ok, c }
+var queueGapLoading = '';
+function queueGapKey(){
+  const day = queueDayKey();
+  let cnt = 0;
+  (state.jobs || []).forEach(j => { if(j && j.createdAt && dayKey(new Date(j.createdAt)) === day) cnt++; });
+  return String(activeBranch || '') + '|' + day + '|' + cnt;
+}
+function queueGapLoad(key){
+  if(queueGapLoading === key) return;
+  queueGapLoading = key;
+  readQueueCounterServer().then(c => {
+    if(queueGapLoading !== key) return;
+    queueGapLoading = '';
+    queueGapCache = { key: key, ok: true, c: c };
+    safeRender();
+  }, () => {
+    if(queueGapLoading !== key) return;
+    queueGapLoading = '';
+    queueGapCache = { key: key, ok: false, c: null };
+  });
+}
+function queueGapInfo(){
+  if(!isAdmin() || !db || view.apptFilterOnly || view.dayFilter !== todayKey()) return null;
+  const key = queueGapKey();
+  if(!queueGapCache || queueGapCache.key !== key){ queueGapLoad(key); return null; }
+  if(!queueGapCache.ok) return null;
+  const c = queueGapCache.c || {};
+  const day = queueDayKey();
+  if(c.day !== day || !queueIntIn(c.n, 1, QUEUE_NO_MAX)) return null;
+  const used = new Set(), trashed = new Set();
+  (state.jobs || []).forEach(j => {
+    if(!j || !j.createdAt || dayKey(new Date(j.createdAt)) !== day) return;
+    const q = String(j.queueNo == null ? '' : j.queueNo).trim();
+    if(!/^\d+$/.test(q)) return;   // เทียบแบบ sameQueueNo: เลขล้วนเทียบเป็นตัวเลข (017 = 17)
+    (j.deletedAt ? trashed : used).add(Number(q));
+  });
+  const gaps = [];
+  for(let i = 1; i <= c.n; i++) if(!used.has(i)) gaps.push(i);
+  return gaps.length ? { gaps: gaps, c: c, trashed: trashed } : null;
+}
+function queueGapNoteHtml(){
+  let g = null;
+  try{ g = queueGapInfo(); }catch(e){ g = null; }
+  if(!g) return '';
+  const more = g.gaps.length > 10 ? ' และอีก ' + (g.gaps.length - 10) : '';
+  return `<button type="button" class="qgap-note no-print" onclick="openQueueGapInfo()" aria-label="${escapeAttr('คิววันนี้ไม่มีรถ ' + g.gaps.length + ' เลข — แตะเพื่อดูที่มา')}">
+    ${icon('bell',15)}
+    <span class="qgap-text">คิววันนี้ไม่มีรถ: <span class="mono">${escapeHtml(g.gaps.slice(0, 10).join(', '))}</span>${escapeHtml(more)}</span>
+    <span class="qgap-more">ดูที่มา</span>${icon('chevron',15)}
+  </button>`;
+}
+function queueGapAt(at){
+  if(typeof at !== 'string' || !at || isNaN(new Date(at).getTime())) return '-';
+  return fmtDT(at);
+}
+function openQueueGapInfo(){
+  const g = queueGapInfo();
+  if(!g) return;
+  const iss = cleanQueueIssued(g.c.issued);
+  const rows = g.gaps.map(n => {
+    let e = null;
+    for(let i = iss.length - 1; i >= 0; i--){ if(iss[i].n === n && !iss[i].rel){ e = iss[i]; break; } }
+    const trash = g.trashed.has(n) ? ' · ใบงานอยู่ในถังขยะ' : '';
+    const who = e
+      ? `ออกให้ ${escapeHtml(e.by || '-')}<span class="qgap-at mono">${escapeHtml(queueGapAt(e.at))}${escapeHtml(trash)}</span>`
+      : `ไม่มีบันทึกการออกเลข<span class="qgap-at">(ใส่เลขเองข้ามไป หรือก่อน 6.2.1)${escapeHtml(trash)}</span>`;
+    return `<div class="qgap-row"><span class="qgap-q mono">คิว ${escapeHtml(String(n))}</span><span class="qgap-who">${who}</span></div>`;
+  }).join('');
+  const msg = 'เลขคิวถูกออกแล้วแต่ไม่มีใบงาน — ดูบันทึกการแก้ไข';
+  uiModal({
+    message: msg,
+    bodyHtml: `<div class="qgap-head">คิววันนี้ไม่มีรถ</div><div class="qgap-sub">${escapeHtml(msg)}</div><div class="qgap-list">${rows}</div>`,
+    wide: true,
+    okLabel: 'ดูบันทึกการแก้ไข',
+    cancelLabel: 'ปิด',
+    onOk: () => {
+      goTab('trash');
+      setTimeout(() => { const el = document.getElementById('edit-log-card'); if(el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }, 60);
+    }
+  });
+}
+
 function renderJobList(){
   if(view.dayFilter === null) view.dayFilter = todayKey();   // open on today
   rollDayFilterIfStale();   // v4.3.4 Q3 — เปิดค้างข้ามคืน: เลื่อนมาวันนี้ก่อนวาด
@@ -23741,6 +24037,9 @@ function renderJobList(){
       </label>
     </div>
   </div>`;
+
+  // v6.2.1 queue-gap-trace 3.7 — แอดมินเท่านั้น: เลขคิววันนี้ที่ออกแล้วแต่ไม่มีรถ (ไม่มี = ไม่มี element)
+  html += queueGapNoteHtml();
 
   // Queue progress — "which number are we on, and how many are still waiting".
   // Waiting = not yet decided; working = approved through อยู่ระหว่างซ่อม; the rest are done.
@@ -24479,6 +24778,8 @@ function onJobQueueNoChange(jobId, value){
     return;
   }
   job.queueNo = next;
+  // v6.2.1 queue-gap-trace 3.5 — การแก้เลขคิวด้วยมือต้องตามได้ (ใคร/เมื่อไร มาจาก pushEditLog) · ผ่านด่านแล้วเท่านั้น
+  pushEditLog('edit', job.jobNumber, (getVehicle(job.vehicleId) || {}).plate || '', 'แก้เลขคิว: "' + (prev || '-') + '" → "' + (next || '-') + '"');
   saveState(true);
   render();
   // พิมพ์เลขเองเกินตัวนับ -> ขยับตัวนับตาม ไม่งั้นคันถัดไปที่รับรถได้เลขนี้ซ้ำ
@@ -24496,6 +24797,7 @@ function bumpQueueCounterTx(n){
   if(n > QUEUE_NO_MAX) return Promise.resolve(false);
   const ref = queueCounterRef();
   const day = queueDayKey();
+  const who = queueTrailWho();   // v6.2.1 B5 — คิดก่อน transaction
   return db.runTransaction(tx =>
     tx.get(ref).then(snap => {
       const d = (snap.exists && snap.data()) || {};
@@ -24506,6 +24808,7 @@ function bumpQueueCounterTx(n){
       const payload = { day: day, n: n, at: nowIso() };
       const st = serverStamp();
       if(st) payload.atServer = st;
+      Object.assign(payload, queueTrailFields(d, day, who, n, 'm'));   // v6.2.1 3.1 — m:true · lastAid '' · lastN 0
       tx.set(ref, payload, { merge: true });
       return true;
     })
@@ -35834,7 +36137,7 @@ function renderTrashTab(){
 function renderEditLogCard(){
   let html = '';
   const log = state.editLog || [];
-  html += `<div class="card">
+  html += `<div class="card" id="edit-log-card">
     <h3>${icon('history',15)} ประวัติการแก้ไข/ลบรายการรับรถ (${log.length})</h3>`;
   if(log.length === 0){
     html += `<div class="empty-state">ยังไม่มีประวัติการแก้ไขหรือลบ</div>`;
@@ -35843,7 +36146,7 @@ function renderEditLogCard(){
     // are sized to their actual content instead of all being equal.
     html += `<div class="table-wrap"><table class="parts-table log-table">
       <colgroup>
-        <col style="width:120px"><col style="width:62px"><col style="width:118px">
+        <col style="width:120px"><col style="width:72px"><col style="width:118px">
         <col style="width:104px"><col style="width:90px"><col>
       </colgroup>
       <thead><tr>
@@ -35852,7 +36155,7 @@ function renderEditLogCard(){
     log.slice(0, 200).forEach(entry => {
       html += `<tr>
         <td class="mono" style="font-size:12px;">${fmtDT(entry.ts)}</td>
-        <td class="center"><span class="log-act ${entry.action === 'delete' ? 'del' : ''}">${entry.action === 'delete' ? 'ลบ' : 'แก้ไข'}</span></td>
+        <td class="center"><span class="log-act ${(entry.action === 'delete' || entry.action === 'purge') ? 'del' : ''}">${entry.action === 'delete' ? 'ลบ' : (entry.action === 'purge' ? 'ลบถาวร' : 'แก้ไข')}</span></td>
         <td class="mono" style="font-size:12px;">${escapeHtml(entry.jobNumber||'-')}</td>
         <td class="mono" style="font-size:12px;">${escapeHtml(entry.plate||'-')}</td>
         <td style="font-size:12px;">${escapeHtml(entry.by||'-')}</td>
