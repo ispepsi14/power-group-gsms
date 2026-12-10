@@ -23,8 +23,48 @@ const LIMITS = { bubbleLine: 30 * 1024, msgLine: 50 * 1024, bubble: 25 * 1024, m
   bubbles: 12, alt: 400, text: 2000, depth: 6 };
 const MAX_BRANCH_BUBBLES = LIMITS.bubbles - 1;          // ใบรวม + 11 สาขา (ข้อ 7)
 const PLATES_MAX = 5;                                   // ทะเบียนรถเคลมต่อสาขา (U6)
-const COLOR = { g1: '#0A5C32', g2: '#0F8A4A', solid: '#0B6E3B', red: '#E11B22', white: '#FFFFFF', sub: '#E3F4EA',
-  ink: '#1B1D20', label: '#6E696A', line: '#DAD5D5', warn: '#B3141A', warnBg: '#FDEDED', foot: '#F4F2F2' };
+// สีรอบ 3 Pearl White & Champagne Gold (spec "## UX/UI รอบ 3" R3-1 · FS-R2-2): freeze · ไม่มีเขียว / เส้นแดงแบรนด์อีกแล้ว
+// รอบ 5 (owner "สีทั้งกรอบ"): body + footer ไล่สีบน→ล่าง (180deg) ทั้งใบ · ตัวรอง/ท้ายการ์ด/฿ เข้มขึ้นให้ ≥4.5:1 บนสีล่างสุด
+//   pearl body #FBF7EE→#F6EFDD (body) →#F1E6CC (footer) · label 5.72 · foot 6.20 · baht 5.40 · ink 13.62 · money 11.80 · warn 5.58 (บน #F1E6CC)
+// รอบ 6 (owner: เคลมแดง / ยังไม่เสนอราคาส้ม): claim #B42318 (ต่ำสุด 4.77 · ทุก bodyTop/Mid/End + warnBg)
+//   notQuoted: owner ขอ #B45309 แต่ได้แค่ 3.99 บน #ECE1F8 → ใช้ #92400E (UX/coordinator · body top/mid 5.64–6.63 · warnBg 6.25 · footer ล่างสุด ≥5.14)
+const COLOR = Object.freeze({ hdrStart: '#FBF7EE', hdrEnd: '#EFE2C4', hdrSolid: '#FBF7EE', hdrText: '#14284B', hdrSub: '#6B4F1D',
+  tickBg: '#C9A54A', tick: '#14284B', gold: '#C9A54A', money: '#14284B', baht: '#735816',
+  bodyTop: '#FBF7EE', bodyMid: '#F6EFDD', bodyEnd: '#F1E6CC',
+  ink: '#1B1D20', label: '#5C5758', sep: '#E0D2B0', warn: '#B3141A', warnBg: '#FDEDED', foot: '#5A5247',
+  unknownDot: '#6E696A',
+  claim: '#B42318', notQuoted: '#92400E' });
+// สีพาสเทลต่อสาขา คีย์ = branch id (ห้ามใช้ชื่อไทย · FS-R2-1) · null-prototype + freeze ทุกชั้น
+//   start/end = หัว (90deg) · bodyTop→bodyMid = body · bodyMid→bodyEnd = footer (180deg) · sep = เส้นคั่นโทนสาขา
+//   contrast บน bodyEnd (เข้มสุด): label ≥5.15 · foot ≥5.58 · text(฿) ≥7.34 · ink ≥12.26 · money ≥10.62 · warn ≥5.03
+const BRANCH_COLOR = Object.freeze(Object.assign(Object.create(null), {
+  donmueang:   Object.freeze({ start: '#C9DFF6', end: '#EAF4FD', text: '#0B3A66', dot: '#1F6FC0',
+    bodyTop: '#EAF4FD', bodyMid: '#DFEEFA', bodyEnd: '#D6E8F8', sep: '#B9D3EE' }),
+  wongwianyai: Object.freeze({ start: '#F9CFD5', end: '#FDEDEA', text: '#7A1F35', dot: '#C73562',
+    bodyTop: '#FDEDEF', bodyMid: '#FBE3E7', bodyEnd: '#F9D9DF', sep: '#EFC2CC' }),
+  samutsakhon: Object.freeze({ start: '#DCCDF7', end: '#F4E9FA', text: '#4B2A7A', dot: '#7A4CC4',
+    bodyTop: '#F4ECFB', bodyMid: '#ECE1F8', bodyEnd: '#E4D6F5', sep: '#D2BFEE' })
+}));
+// ตัวช่วยเดียว: own-property เท่านั้น · ไม่รู้จัก (รวม __proto__ / constructor / ไม่ใช่สตริง) = null -> ผู้เรียกใช้หัวมุก / จุดเทา
+function branchColor(id){
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(BRANCH_COLOR, id) ? BRANCH_COLOR[id] : null;
+}
+// โทนตัวการ์ด (body / footer / เส้นคั่น / ฿): สาขาที่รู้จัก = พาสเทลของสาขา · อื่น ๆ (ใบรวม / ไม่รู้จัก) = มุก→แชมเปญ + เส้นทอง
+const PEARL_TONE = Object.freeze({ top: COLOR.bodyTop, mid: COLOR.bodyMid, end: COLOR.bodyEnd, line: COLOR.gold, sep: COLOR.sep, baht: COLOR.baht });
+function bodyTone(id){
+  const c = branchColor(id);
+  return c ? { top: c.bodyTop, mid: c.bodyMid, end: c.bodyEnd, line: c.sep, sep: c.sep, baht: c.text } : PEARL_TONE;
+}
+// gradient ที่ตัวตรวจยอมรับ = [start, end, angle] ตรงกันทั้งสามค่า · สร้างจากค่าคงที่ชุดเดียวกับ builder (ห้ามพิมพ์ hex ซ้ำ)
+//   หัว = 90deg · body / footer = 180deg (บน→ล่าง) · คู่หัวที่ 180deg / คู่ body ที่ 90deg = ปฏิเสธ
+const GRADIENTS = Object.freeze([
+  Object.freeze([COLOR.hdrStart, COLOR.hdrEnd, '90deg']),
+  Object.freeze([COLOR.bodyTop, COLOR.bodyMid, '180deg']),
+  Object.freeze([COLOR.bodyMid, COLOR.bodyEnd, '180deg'])].concat(
+  ...Object.keys(BRANCH_COLOR).map(k => { const c = BRANCH_COLOR[k]; return [
+    Object.freeze([c.start, c.end, '90deg']),
+    Object.freeze([c.bodyTop, c.bodyMid, '180deg']),
+    Object.freeze([c.bodyMid, c.bodyEnd, '180deg'])]; })));
 const ELLIPSIS = '\u2026';
 const THAI_MARK_RE = /[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/;      // สระบน/ล่าง/วรรณยุกต์ (ห้ามตัดก่อนตัวนี้ · เหมือน cleanText)
 
@@ -44,8 +84,9 @@ const SCHEMA = {
   bubble: { size: oneOf(['nano', 'micro', 'kilo', 'mega', 'giga']), header: 'box', body: 'box', footer: 'box' },
   carousel: { contents: 'bubbles' },
   box: { layout: oneOf(['horizontal', 'vertical', 'baseline']), contents: 'nodes', backgroundColor: isHex, background: 'gradient',
-    height: oneOf(['4px']), paddingAll: isPad, paddingTop: isPad, paddingBottom: isPad, paddingStart: isPad, paddingEnd: isPad,
-    spacing: oneOf(SPACES), margin: oneOf(SPACES), cornerRadius: oneOf(SPACES), flex: isFlex },
+    height: oneOf(['24px', '2px', '4px']), width: oneOf(['24px', '2px', '4px']),
+    justifyContent: oneOf(['center']), alignItems: oneOf(['center']), paddingAll: isPad, paddingTop: isPad, paddingBottom: isPad, paddingStart: isPad, paddingEnd: isPad,
+    spacing: oneOf(SPACES), margin: oneOf(SPACES), cornerRadius: oneOf(['12px', 'sm']), flex: isFlex },
   text: { text: isText, size: oneOf(SIZES), weight: oneOf(['regular', 'bold']), color: isHex, align: oneOf(['start', 'end', 'center']),
     wrap: v => typeof v === 'boolean', margin: oneOf(SPACES), flex: isFlex, gravity: oneOf(['top', 'bottom', 'center']) },
   separator: { margin: oneOf(SPACES), color: isHex },
@@ -82,8 +123,11 @@ function copyGradient(g){
   const v = ownValues(g);
   if(Object.keys(v).sort().join(',') !== 'angle,endColor,startColor,type') throw BAD;
   // ทุกคีย์ต้องเป็นค่าคงที่ของแบรนด์ (FS1 / เจ้าของตัดสินข้อ 3) · สีอื่น/มุมอื่น = ปฏิเสธ
-  if(v.type !== 'linearGradient' || v.angle !== '90deg' || v.startColor !== COLOR.g1 || v.endColor !== COLOR.g2) throw BAD;
-  return { type: 'linearGradient', angle: '90deg', startColor: COLOR.g1, endColor: COLOR.g2 };
+  // คู่ (start,end) ต้องตรงกับคู่คงที่ทั้งคู่พร้อมกัน (FS-R2-2) · สำเนาเขียนจากค่าคงที่ ไม่ใช่จาก input
+  if(v.type !== 'linearGradient') throw BAD;
+  const hit = GRADIENTS.filter(q => q[0] === v.startColor && q[1] === v.endColor && q[2] === v.angle)[0];
+  if(!hit) throw BAD;
+  return { type: 'linearGradient', angle: hit[2], startColor: hit[0], endColor: hit[1] };
 }
 function copyNode(node, depth, want){
   if(depth > LIMITS.depth) throw BAD;
@@ -155,7 +199,7 @@ function pickFlex(steps, validate){
 
 // ======================================================================== ชิ้นส่วนการ์ด (U1)
 const txt = (text, size, color, extra) => Object.assign({ type: 'text', text: String(text), size, color, wrap: true }, extra || {});
-const separator = () => ({ type: 'separator', margin: 'md', color: COLOR.line });
+const separator = t => ({ type: 'separator', margin: 'md', color: (t || PEARL_TONE).sep });
 const subhead = text => txt(text, 'xs', COLOR.label, { weight: 'bold', margin: 'md' });
 const note = text => txt(text, 'xs', COLOR.label);
 const indent = contents => ({ type: 'box', layout: 'vertical', paddingStart: 'lg', contents });
@@ -166,34 +210,53 @@ function row(label, value, o){
     txt(label, size, o.labelColor || COLOR.label, Object.assign({ flex: o.lf || 4 }, o.labelBold ? { weight: 'bold' } : {})),
     txt(value, size, o.valueColor || COLOR.ink, Object.assign({ flex: o.vf || 5, align: 'end' }, o.bold ? { weight: 'bold' } : {}))] };
 }
+const lineBox = (h, color) => ({ type: 'box', layout: 'vertical', height: h, backgroundColor: color, contents: [] });
+const headGrad = (start, end, solid, contents) => ({ type: 'box', layout: 'vertical', paddingAll: 'lg', paddingBottom: 'md', spacing: 'xs',
+  backgroundColor: solid, background: { type: 'linearGradient', angle: '90deg', startColor: start, endColor: end }, contents });
+// หัวการ์ด real-time (R2-2 + R3-2): พาสเทลของสาขา + ตัวเข้มของสาขา + เส้นสีเข้มของสาขา (dot) 4px
+//   สาขาไม่รู้จัก = หัวมุก + เส้นทอง 2px (ไม่มีวงกลมติ๊ก)
+function realtimeHeader(title, sub, id){
+  const c = branchColor(id);
+  const kids = c ? [headGrad(c.start, c.end, c.start, [txt(title, 'lg', c.text, { weight: 'bold' }), txt(sub, 'xs', c.text)]), lineBox('4px', c.dot)]
+                 : [headGrad(COLOR.hdrStart, COLOR.hdrEnd, COLOR.hdrSolid, [txt(title, 'lg', COLOR.hdrText, { weight: 'bold' }), txt(sub, 'xs', COLOR.hdrSub)]),
+                    lineBox('2px', COLOR.gold)];
+  return { type: 'box', layout: 'vertical', paddingAll: '0px', contents: kids };
+}
+// หัวการ์ดสรุป (ใบรวมของ !ยอด / สรุปเย็น + ใบสาขาที่ไม่รู้จัก · R3-1 / รอบ 4): มุก→ทองแชมเปญ + วงกลมติ๊กทอง (✓ กรมท่า) + เส้นทอง 2px
 function header(title, sub){
+  const tick = { type: 'box', layout: 'vertical', width: '24px', height: '24px', cornerRadius: '12px', backgroundColor: COLOR.tickBg,
+    justifyContent: 'center', alignItems: 'center', flex: 0, contents: [txt('✓', 'sm', COLOR.tick, { weight: 'bold', align: 'center' })] };
   return { type: 'box', layout: 'vertical', paddingAll: '0px', contents: [
-    { type: 'box', layout: 'vertical', paddingAll: 'lg', paddingBottom: 'md', spacing: 'xs', backgroundColor: COLOR.solid,
-      background: { type: 'linearGradient', angle: '90deg', startColor: COLOR.g1, endColor: COLOR.g2 },
-      contents: [txt(title, 'lg', COLOR.white, { weight: 'bold' }), txt(sub, 'xs', COLOR.sub)] },
-    { type: 'box', layout: 'vertical', height: '4px', backgroundColor: COLOR.red, contents: [] }] };
+    headGrad(COLOR.hdrStart, COLOR.hdrEnd, COLOR.hdrSolid, [
+      { type: 'box', layout: 'horizontal', alignItems: 'center', contents: [tick, txt(title, 'lg', COLOR.hdrText, { weight: 'bold', margin: 'md' })] },
+      txt(sub, 'xs', COLOR.hdrSub)]),
+    lineBox('2px', COLOR.gold)] };
 }
 // เลขเงินใหญ่ = fmtBaht ตัด " บาท" ท้าย (ตัวช่วยเดียว · ห้ามจัดรูปเงินเอง)
 const bigNumber = (n, S) => F.fmtBaht(n, S).replace(/ บาท$/, '');
-function bigMoney(n, S){
+function bigMoney(n, S, t){
   return { type: 'box', layout: 'baseline', contents: [{ type: 'filler' },
-    txt('฿', 'lg', COLOR.solid, { weight: 'bold', flex: 0, wrap: false }),
-    txt(bigNumber(n, S), 'xxl', COLOR.ink, { weight: 'bold', flex: 0, margin: 'sm', wrap: false }),
+    txt('฿', 'lg', (t || PEARL_TONE).baht, { weight: 'bold', flex: 0, wrap: false }),
+    txt(bigNumber(n, S), 'xxl', COLOR.money, { weight: 'bold', flex: 0, margin: 'sm', wrap: false }),
     { type: 'filler' }] };
 }
-const footer = hm => ({ type: 'box', layout: 'vertical', paddingAll: 'sm', backgroundColor: COLOR.foot,
-  contents: [txt('POWER GROUP · ' + hm, 'xxs', COLOR.label, { align: 'center' })] });
-const warnBox = text => ({ type: 'box', layout: 'vertical', margin: 'md', paddingAll: 'sm', cornerRadius: 'sm', backgroundColor: COLOR.warnBg,
-  contents: [txt(text, 'xs', COLOR.warn, { weight: 'bold' })] });
+const vGrad = (a, b) => ({ type: 'linearGradient', angle: '180deg', startColor: a, endColor: b });
+// footer ต่อสีจาก body (mid→end) ให้ทั้งกรอบไล่สีต่อเนื่อง · backgroundColor = สีสำรองทึบ
+const footer = (hm, t) => ({ type: 'box', layout: 'vertical', paddingAll: 'sm', backgroundColor: t.mid, background: vGrad(t.mid, t.end),
+  contents: [txt('POWER GROUP · ' + hm, 'xxs', COLOR.foot, { align: 'center' })] });
+const warnBox = (text, color) => ({ type: 'box', layout: 'vertical', margin: 'md', paddingAll: 'sm', cornerRadius: 'sm', backgroundColor: COLOR.warnBg,
+  contents: [txt(text, 'xs', color || COLOR.warn, { weight: 'bold' })] });
 const emptyNote = () => txt('ไม่มีรายการวันนี้', 'sm', COLOR.label, { align: 'center', margin: 'md' });
 
-// rest = แถวหลังเงินใหญ่ (ว่างได้ · ไม่ทิ้ง separator ลอย U6)
-function bubble(head, label, amount, rest, hm, S){
-  const body = [txt(label, 'xs', COLOR.label, { align: 'center' }), bigMoney(amount, S)];
-  if(rest.length) body.push(separator());
+// rest = แถวหลังเงินใหญ่ (ว่างได้ · ไม่ทิ้ง separator ลอย U6) · t = bodyTone(id) (รอบ 5: body/footer ไล่สีทั้งกรอบ)
+function bubble(head, label, amount, rest, hm, S, t){
+  t = t || PEARL_TONE;
+  const body = [txt(label, 'xs', COLOR.label, { align: 'center' }), bigMoney(amount, S, t)];
+  if(rest.length) body.push({ type: 'separator', margin: 'md', color: t.line });
   return { type: 'bubble', size: 'mega', header: head,
-    body: { type: 'box', layout: 'vertical', paddingAll: 'lg', spacing: 'sm', backgroundColor: COLOR.white, contents: body.concat(rest) },
-    footer: footer(hm) };
+    body: { type: 'box', layout: 'vertical', paddingAll: 'lg', spacing: 'sm', backgroundColor: t.top, background: vGrad(t.top, t.mid),
+      contents: body.concat(rest) },
+    footer: footer(hm, t) };
 }
 function cutAlt(s){
   if(s.length <= LIMITS.alt) return s;
@@ -215,7 +278,7 @@ function amtColor(c){
 function platesLine(p, max){
   if(!p || !Array.isArray(p.list) || !p.list.length || !(max > 0)) return null;
   const list = p.list.slice(0, max), more = (p.more > 0 ? p.more : 0) + (p.list.length - list.length);
-  return txt(list.join(' · ') + (more ? '  ' + ELLIPSIS + 'และอีก ' + more + ' คัน' : ''), 'xs', COLOR.ink);
+  return txt(list.join(' · ') + (more ? '  ' + ELLIPSIS + 'และอีก ' + more + ' คัน' : ''), 'xs', COLOR.claim);
 }
 // "ยังไม่เสนอราคา" (carryOver().notQuoted): "N คัน (วันนี้ a · ค้าง b)" · ไม่มีตัวแยกวัน (ข้อมูลรูปเก่า) = "N คัน"
 const hasSplit = R => Number.isFinite(R.today) && Number.isFinite(R.prior);
@@ -243,10 +306,13 @@ function sumNotQuoted(list){
   });
   return split ? z : { count: z.count };
 }
+// รอบ 6: แถวเคลม = แดงเข้มทั้ง label/value · แถวยังไม่เสนอราคา = ส้มเข้มทั้ง label/value (สีจาก COLOR เท่านั้น)
+const claimRow = n => row(CLAIM, n + ' คัน', { labelColor: COLOR.claim, valueColor: COLOR.claim });
+const notQuotedRow = R => row('ยังไม่เสนอราคา', notQuotedText(R), { labelColor: COLOR.notQuoted, valueColor: COLOR.notQuoted });
 const r2 = x => Math.round(x * 100) / 100;
 
 // ======================================================================== การ์ด A — อนุมัติเพิ่ม (U3)
-// o = { now, sections: [{ branchName, totals, cars, more, claimPlates }], all: { total, count } | null, listMax?, plateMax? }
+// o = { now, sections: [{ b, branchName, totals, cars, more, claimPlates }], all: { total, count } | null, listMax?, plateMax? }
 //   totals = ledgerTotals() ของสมุดสาขา · cars = รถในรอบนี้ (readCars) · all = Σ ledgerTotals ทุกสาขา (null = อ่านไม่ได้)
 function buildDigestFlex(o, S){
   const hm = fmtThaiTime(o.now.toISOString());
@@ -257,21 +323,22 @@ function buildDigestFlex(o, S){
     const k = cars.length + more0;
     N += k;
     const shown = cars.slice(0, listMax), more = k - shown.length;
+    const tone = bodyTone(s.b);
     const rest = [row('อนุมัติวันนี้', t.count + ' คัน')];
     if(t.noPrice){
-      rest.push(row(CLAIM, t.noPrice + ' คัน'));
+      rest.push(claimRow(t.noPrice));
       const p = platesLine(s.claimPlates, plateMax);
       if(p) rest.push(p);
     }
-    rest.push(separator(), subhead('คันที่เพิ่งอนุมัติ'));
+    rest.push(separator(tone), subhead('คันที่เพิ่งอนุมัติ'));
     shown.forEach(c => rest.push(row(F.fmtCar(c) + ' · ' + F.fmtModel(c), approvedAmt(c, S),
       { labelColor: COLOR.ink, lf: 6, vf: 4, valueColor: amtColor(Object.assign({ approved: true }, c)) })));
     if(more) rest.push(note(ELLIPSIS + 'และอีก ' + more + ' คัน'));
-    rest.push(separator());
+    rest.push(separator(tone));
     rest.push(o.all
-      ? row('รวมทุกสาขาวันนี้', F.fmtBaht(o.all.total, S) + ' (' + o.all.count + ' คัน)', { labelColor: COLOR.ink, labelBold: true, valueColor: COLOR.solid, bold: true })
+      ? row('รวมทุกสาขาวันนี้', F.fmtBaht(o.all.total, S) + ' (' + o.all.count + ' คัน)', { labelColor: COLOR.ink, labelBold: true, valueColor: COLOR.money, bold: true })
       : txt('รวมทุกสาขา: อ่านยอดไม่ได้', 'sm', COLOR.warn, { weight: 'bold' }));
-    return bubble(header('อนุมัติเพิ่ม', 'สาขา' + s.branchName + ' · ' + k + ' คัน · ' + hm), 'ยอดอนุมัติวันนี้ (สาขานี้)', t.total, rest, hm, S);
+    return bubble(realtimeHeader('อนุมัติเพิ่ม', 'สาขา' + s.branchName + ' · ' + k + ' คัน · ' + hm, s.b), 'ยอดอนุมัติวันนี้ (สาขานี้)', t.total, rest, hm, S, tone);
   });
   const head = o.sections.length === 1 ? 'อนุมัติเพิ่ม สาขา' + o.sections[0].branchName + ' ' + N + ' คัน'
                                         : 'อนุมัติเพิ่ม ' + o.sections.length + ' สาขา ' + N + ' คัน';
@@ -298,10 +365,15 @@ function summaryBubble(sections, z, kind, today, hm, truncated, S){
   const W = WORDS[kind];
   const rest = [row(W.approved, z.count + ' คัน')];
   if(z.qCount) rest.push(row(W.quoted, F.fmtBaht(z.qTotal, S) + ' (' + z.qCount + ' คัน)'));
-  if(z.claim) rest.push(row(CLAIM, z.claim + ' คัน'));
-  if(z.R.count) rest.push(row('ยังไม่เสนอราคา', notQuotedText(z.R)));
+  if(z.claim) rest.push(claimRow(z.claim));
+  if(z.R.count) rest.push(notQuotedRow(z.R));
   rest.push(separator(), subhead('แยกตามสาขา'));
-  sections.slice(0, MAX_BRANCH_BUBBLES).forEach(s => rest.push(row(s.branchName, F.fmtBaht(s.approved.total, S), { labelColor: COLOR.ink })));
+  // แถวสาขา: ● สีจุดของสาขา (lookup ด้วย id) เป็นโหนดแยกหน้าชื่อ · ไม่รู้จัก = เทา (R2-3 · FS-R2-4)
+  sections.slice(0, MAX_BRANCH_BUBBLES).forEach(s => {
+    const c = branchColor(s.b);
+    rest.push({ type: 'box', layout: 'baseline', contents: [txt('●', 'sm', c ? c.dot : COLOR.unknownDot, { flex: 0 }),
+      txt(s.branchName, 'sm', COLOR.ink, { flex: 4, margin: 'sm' }), txt(F.fmtBaht(s.approved.total, S), 'sm', COLOR.ink, { flex: 5, align: 'end' })] });
+  });
   if(sections.length > MAX_BRANCH_BUBBLES) rest.push(note(ELLIPSIS + 'และอีก ' + (sections.length - MAX_BRANCH_BUBBLES) + ' สาขา'));
   if(kind === 'C' && truncated) rest.push(warnBox('รถค้างเกิน 2,000 คัน ตัวเลขอาจไม่ครบ'));
   return bubble(header(W.title, F.fmtDateLong(today) + ' · ' + hm), W.approvedLabel + ' รวม ' + sections.length + ' สาขา', z.total, rest, hm, S);
@@ -325,14 +397,16 @@ function branchBubble(s, kind, today, hm, listMax, plateMax, S){
     }
   }
   if(a.noPrice){
-    rest.push(row(CLAIM, a.noPrice + ' คัน'));
+    rest.push(claimRow(a.noPrice));
     if(kind === 'B'){ const p = platesLine(s.claimPlates, plateMax); if(p) rest.push(p); }
   }
-  if(R.count) rest.push(row('ยังไม่เสนอราคา', notQuotedText(R)));
-  if(stale) rest.push(warnBox('ใบค้างเกิน 7 วัน ' + stale + ' ใบ — ควรปิดงานในแอป'));
+  if(R.count) rest.push(notQuotedRow(R));
+  if(stale) rest.push(warnBox('ใบค้างเกิน 7 วัน ' + stale + ' ใบ — ควรปิดงานในแอป', COLOR.notQuoted));
   if(!a.count && !q.count && !R.count && !stale) rest.push(emptyNote());
   const sub = kind === 'C' ? 'ยอด ณ ตอนนี้ · ' + hm : 'สรุปเย็น · ' + F.fmtDateLong(today);
-  return bubble(header('สาขา' + s.branchName, sub), W.approvedLabel + ' ' + a.count + ' คัน', a.total, rest, hm, S);
+  // รอบ 4: ใบสาขาใช้หัวพาสเทลของสาขา (ตัวเดียวกับ real-time) · ไม่รู้จัก = หัวมุกเดิม (มีวงกลมติ๊ก)
+  const head = branchColor(s.b) ? realtimeHeader('สาขา' + s.branchName, sub, s.b) : header('สาขา' + s.branchName, sub);
+  return bubble(head, W.approvedLabel + ' ' + a.count + ' คัน', a.total, rest, hm, S, bodyTone(s.b));
 }
 function buildSummary(kind, o, S){
   const today = thaiDayKey(o.now), hm = fmtThaiTime(o.now.toISOString());
@@ -343,11 +417,11 @@ function buildSummary(kind, o, S){
   const alt = kind === 'C' ? 'ยอด ณ ตอนนี้ ' + hm : 'สรุปเย็น ' + F.fmtDateLong(today);
   return message(alt + ' · อนุมัติรวม ' + F.fmtBaht(z.total, S) + ' (' + z.count + ' คัน)', bubbles);
 }
-// o = { now, sections: [{ branchName, approved, carry, cars, claimPlates }], listMax?, plateMax? }
+// o = { now, sections: [{ b, branchName, approved, carry, cars, claimPlates }], listMax?, plateMax? }
 function buildEveningFlex(o, S){ return buildSummary('B', o, S); }
 // o = { now, sections: [{ b, approved, carry }], truncated } · ตัวเลขล้วน ไม่มีรถ/ทะเบียน (เจ้าของตัดสินข้อ 2)
 function buildTotalFlex(o, S){
-  const sections = o.sections.map(s => ({ branchName: branchName(s.b), approved: s.approved, carry: s.carry }));
+  const sections = o.sections.map(s => ({ b: s.b, branchName: branchName(s.b), approved: s.approved, carry: s.carry }));
   return buildSummary('C', { now: o.now, sections, truncated: o.truncated, listMax: 0, plateMax: 0 }, S);
 }
 

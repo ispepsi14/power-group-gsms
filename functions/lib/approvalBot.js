@@ -307,7 +307,7 @@ function createApprovalBot(deps){
       const known = {};
       rows.forEach((p, i) => { known[p.jobId] = shown[i]; });
       nCars += totals.pending.length;
-      const sec = { branchName: branchName(b), now: n, totals, cars: shown, more: totals.pending.length - shown.length, all,
+      const sec = { b, branchName: branchName(b), now: n, totals, cars: shown, more: totals.pending.length - shown.length, all,
         claimPlates: await claimPlates(b, claims, known) };
       sections.push(sec);
       texts.push(D.buildDigestText(sec, S));
@@ -363,7 +363,7 @@ function createApprovalBot(deps){
       for(const s of secs){
         const shown = await readCars(s.b, s.carry.quoted.cars.slice(0, CARS_PER_SECTION).map(c => ({
           vehicleId: c.vehicleId, queueNo: c.queueNo, jobNumber: c.jobNumber, amt: c.amt, kind: c.kind, bad: c.bad, inDay: c.inDay })), false);
-        sections.push({ branchName: branchName(s.b), approved: s.approved, carry: s.carry, cars: shown,
+        sections.push({ b: s.b, branchName: branchName(s.b), approved: s.approved, carry: s.carry, cars: shown,
           claimPlates: await claimPlates(s.b, s.claims, null) });
       }
       const text = V.buildEveningText({ now: n, sections }, S);
