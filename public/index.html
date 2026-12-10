@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.2.1";
+  const APP_VERSION = "6.3.0";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3653,6 +3653,18 @@
                  แตะ = กล่องบอกว่าเลขนั้นออกให้ใคร เมื่อไร (escape ทุกค่า) → ปุ่มไปบันทึกการแก้ไข · พนักงานไม่เห็น
               ยังไม่ทำ: log ของปุ่ม "ลบถาวร" ทีละใบ (purgeJob ถูกล็อก hash ใน tests/stock.guard.js — รอเจ้าของอนุมัติ)
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / buildConfigPayload / firestore.rules · เทสต์: tests/queue-gap-trace.guard.js
+     v6.3.0 — เตือนเมื่อจะข้ามขั้น "อนุมัติ" (2026-12-11) · งาน approval-skip-warning (docs/specs/approval-skip-warning.md)
+              1. needsApprovalWarning(job, target) ฟังก์ชันล้วนตัวเดียว: ปลายทางอยู่ WORK_ZONE (กำลังซ่อม/รอตั้งศูนย์/พร้อมส่ง/ส่งแล้ว)
+                 + สถานะปัจจุบันยังไม่อยู่ในโซน + statusHistory ไม่เคยมี 'approved' → ขึ้นกล่อง uiChoice 3 ทาง
+                 "กดอนุมัติให้ก่อนแล้วไปต่อ" (primary) · "ไปต่อโดยไม่อนุมัติ" / ใบราคา 0 = "งานเคลม / ไม่คิดเงิน — ไปต่อ" (danger) · ยกเลิก
+              2. ทุกทางเข้าโซนผ่านกล่องนี้ก่อนแตะใบงาน: ปุ่ม "สถานะ", stepper, ปุ่มบนการ์ด, รถค้าง → กลับเข้าคิว,
+                 รถกลับมาตามนัด (resumeFromAppointment), ส่งมอบ + ประกัน (เตือนก่อนกล่องประกัน ไม่เขียนอะไรจนเลือกประกัน), เปลี่ยนหลายใบ (ถามครั้งเดียว)
+              3. ปุ่ม 1: push approved + ปลายทาง ด้วย changedAt เดียวกัน (nowIso) แล้ว saveState(true) ครั้งเดียว (AB1–AB3)
+                 ไม่เรียก setJobStatus ซ้อนสองครั้ง (AB2) · ตอนกดอ่าน getJob ใหม่: มี approved แล้ว = ไม่ลงซ้ำ · เป็นปลายทางแล้ว/ใบหาย = toast ไม่ทำอะไร
+              4. edit log ทุกครั้งที่เลือก: "อนุมัติจากกล่องเตือน → …" / "ข้ามอนุมัติ → …" / "ข้ามอนุมัติ (งานไม่คิดเงิน) → …"
+              5. uiChoice: tone 'primary' (ขอบ --hazard) + โฟกัสปุ่มนั้น · Esc = ยกเลิก (ถอดตัวฟังทุกทางที่ปิด) · :focus-visible
+                 .ui-choice.danger ขอบ var(--red-ink) แทน #f3c9c9 (โหมดมืด) · .ui-cancel min-height 44px บนจอสัมผัส
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / buildConfigPayload / firestore.rules / functions/ · เทสต์: tests/approval-skip-warning.guard.js
               -->
 
 
@@ -5471,7 +5483,12 @@
   .ui-choice .uc-go{color:var(--border); display:flex; flex-shrink:0;}
   .ui-choice:hover .uc-go{color:var(--navy);}
   /* Destructive option reads red without shouting */
-  .ui-choice.danger{border-color:#f3c9c9;}
+  .ui-choice.danger{border-color:var(--red-ink);}   /* v6.3.0 U1 — เดิม #f3c9c9 สว่างเกินในโหมดมืด */
+  /* v6.3.0 approval-skip-warning U1 — ปุ่มที่แนะนำ (สีของสิ่งที่ควรทำต่อ) · U3 โฟกัสต้องเห็นชัด */
+  .ui-choice.primary{border:2px solid var(--hazard);}
+  .ui-choice.primary .uc-ico{background:var(--hazard); color:var(--hazard-dark);}
+  .ui-choice.primary:hover{background:var(--surface);}
+  .ui-choice:focus-visible{outline:2px solid var(--navy); outline-offset:2px;}
   .ui-choice.danger .uc-ico{background:var(--red-bg); color:var(--red);}
   .ui-choice.danger .uc-label{color:var(--red);}
   .ui-choice.danger:hover{border-color:var(--red); background:var(--red-bg);}
@@ -6582,6 +6599,7 @@
        (.jc-actions .btn.small ของ Tier 2 ตั้ง padding — min-height เป็นคนละ property จึงไม่ชนกัน)
        .unit-select / .brand-name-select ต้องใส่ชื่อ class ตรง ๆ เพราะ class ชนะ select ข้างบน */
     .btn.small, .chk-chip, .fb-select, .unit-select, .brand-name-select, .collapse-head{min-height:44px;}
+    .ui-cancel{min-height:44px;}   /* v6.3.0 U2 — ปุ่มยกเลิกของ uiChoice เดิมสูงราว 40px */
     .backup-nav .topnav-btn{min-height:44px; min-width:44px; display:inline-flex; align-items:center; justify-content:center;}
     .day-arrow, .day-pick, .darkmode-toggle-btn, .cols-btn{width:44px; height:44px;}
     /* v4.9.0 — iPad/จอสัมผัส: ตารางรายวันอาจล้นกล่อง บอกให้เลื่อน */
@@ -18176,7 +18194,10 @@ function restoreJobsBulk(ids){
    ลบ and nothing whatsoever happened. These are plain DOM, so they always show.
    They're appended to <body> rather than #app so a render() doesn't wipe them.
    Note both are ASYNC: the result arrives in a callback, not a return value. */
+/* v6.3.0 U3 — ตัวฟัง Esc ของ uiChoice ถูกถอดตรงนี้ ทุกทางที่กล่องปิด (เลือก / ยกเลิก / แตะนอก / Esc / กล่องใหม่มาแทน) */
+let uiChoiceKeyOff = null;
 function closeUiModal(){
+  if(uiChoiceKeyOff){ const off = uiChoiceKeyOff; uiChoiceKeyOff = null; off(); }
   const el = document.getElementById('ui-modal-root');
   if(el) el.remove();
 }
@@ -18349,6 +18370,19 @@ function uiChoice(title, options, onPick){
   });
   document.getElementById('ui-modal-cancel').onclick = closeUiModal;
   root.onclick = function(e){ if(e.target === root) closeUiModal(); };
+  /* v6.3.0 U3 — Esc = ยกเลิก (ไม่เรียก onPick) · capture + stopPropagation ไม่ให้ไปปิดหน้าจออื่นที่ฟัง Esc อยู่ */
+  const onKey = function(ev){
+    if(!ev || (ev.key !== 'Escape' && ev.key !== 'Esc')) return;
+    ev.preventDefault(); ev.stopPropagation();
+    closeUiModal();
+  };
+  document.addEventListener('keydown', onKey, true);
+  uiChoiceKeyOff = () => document.removeEventListener('keydown', onKey, true);
+  // ตัวเลือกแรกที่เป็น tone:'primary' = ค่าที่แนะนำ → Enter/Space กดได้ทันที (กล่องอื่นไม่โฟกัสอะไรเหมือนเดิม)
+  if(options[0] && options[0].tone === 'primary'){
+    const b = root.querySelector('.ui-choice[data-i="0"]');
+    if(b && typeof b.focus === 'function') b.focus();
+  }
 }
 
 function escapeHtml(str){
@@ -20951,10 +20985,65 @@ function isBackwardStatusMove(job, statusKey){
   return a > -1 && b > -1 && b < a;
 }
 
-function setJobStatus(jobId, statusKey, e){
+/* v6.3.0 approval-skip-warning — เตือนก่อนใบงานเข้า "โซนลงมือทำ" ครั้งแรกโดยยังไม่เคยกด "อนุมัติ"
+   บอทสรุปยอดในไลน์นับเฉพาะใบที่มี 'approved' ใน statusHistory ใบที่ข้ามขั้นจึงหายจากยอด
+   เกณฑ์อยู่ที่ needsApprovalWarning ตัวเดียว ทุกทางเปลี่ยนสถานะเรียกตัวนี้ (spec §4)
+   ไม่แตะ config/main · ไม่จำคำตอบ · ตัดสินจาก job ในเครื่อง (ออฟไลน์ทำงานเหมือนกัน) */
+const WORK_ZONE = ['repairing', 'aligning', 'ready', 'delivered'];
+function jobEverApproved(job){
+  return ((job && job.statusHistory) || []).some(h => h && h.status === 'approved');
+}
+function needsApprovalWarning(job, targetKey){
+  if(!job) return false;
+  return WORK_ZONE.indexOf(targetKey) >= 0 && WORK_ZONE.indexOf(job.status) < 0 && !jobEverApproved(job);
+}
+function approvalPlate(job){
+  const v = getVehicle(job.vehicleId) || {};
+  return v.plate || job.jobNumber || '';
+}
+// กล่องเตือนของใบเดียว · onChoose(choice 'approve'|'skip', zero) — ยกเลิก/Esc/แตะนอก = ไม่เรียก
+function askApprovalSkip(job, targetKey, onChoose){
+  const zero = jobBestPrice(job) === 0, lbl = statusOf(targetKey).label, plate = approvalPlate(job);
+  uiChoice(zero ? plate + ' ยังไม่มีราคา และยังไม่ได้กดอนุมัติ' : plate + ' ยังไม่ได้กดอนุมัติ', [
+    { value: 'approve', label: 'กดอนุมัติให้ก่อนแล้วไปต่อ', icon: 'check', tone: 'primary',
+      sub: zero ? 'ลง "อนุมัติ" (ราคา 0) แล้วเปลี่ยนเป็น "' + lbl + '"' : 'ลง "อนุมัติ" แล้วเปลี่ยนเป็น "' + lbl + '" · ยอดเข้าสรุปไลน์' },
+    { value: 'skip', label: zero ? 'งานเคลม / ไม่คิดเงิน — ไปต่อ' : 'ไปต่อโดยไม่อนุมัติ', icon: 'forward', tone: 'danger',
+      sub: zero ? 'ลืมใส่ราคา? กด "ยกเลิก" แล้วใส่ราคาก่อน' : 'ยอดใบนี้จะไม่เข้าสรุปในไลน์' }
+  ], v => onChoose(v, zero));
+}
+// AC-7 — อ่านใบใหม่ตอนกด (snapshot จากเครื่องอื่นอาจเปลี่ยนไปแล้วระหว่างกล่องเปิด)
+function approvalRecheck(jobId, targetKey){
+  const j = getJob(jobId);
+  if(!j){ flashToast('ไม่พบใบงานนี้แล้ว — อาจถูกลบจากเครื่องอื่น'); return null; }
+  if(j.status === targetKey){ flashToast('ใบนี้เป็น "' + statusOf(targetKey).label + '" แล้ว (เปลี่ยนจากเครื่องอื่น)'); return null; }
+  return j;
+}
+function logApprovalChoice(job, choice, zero, targetKey){
+  const lbl = statusOf(targetKey).label;
+  pushEditLog('status', job.jobNumber, approvalPlate(job),
+    choice === 'approve' ? 'อนุมัติจากกล่องเตือน → ' + lbl
+      : (zero ? 'ข้ามอนุมัติ (งานไม่คิดเงิน) → ' + lbl : 'ข้ามอนุมัติ → ' + lbl));
+}
+
+/* คืน 'asked' เมื่อเปิดกล่องเตือนแทนการเปลี่ยน (ผู้เรียกที่ toast ต่อต้องหยุด)
+   opts.approvalDecided = ผ่านกล่องเตือนมาแล้ว · opts.approveFirst = ลง 'approved' ก่อนปลายทาง
+   ใน push เดียวกัน (AB2: ห้ามเรียก setJobStatus(id,'approved') แล้วตามด้วยปลายทาง) */
+function setJobStatus(jobId, statusKey, e, opts){
   const job = getJob(jobId);
   if(!job || job.status === statusKey) return;
   if(e && statusTapLocked(jobId)) return;   // แตะซ้ำบนปุ่มที่เพิ่งวาดใหม่ใต้นิ้ว — เมิน
+  if(!(opts && opts.approvalDecided) && needsApprovalWarning(job, statusKey)){
+    askApprovalSkip(job, statusKey, (choice, zero) => {
+      const j = approvalRecheck(jobId, statusKey);
+      if(!j) return;
+      logApprovalChoice(j, choice, zero, statusKey);
+      setJobStatus(jobId, statusKey, null, { approvalDecided: true, approveFirst: choice === 'approve' });
+      const lbl = statusOf(statusKey).label;
+      flashToast(choice === 'approve' ? 'อนุมัติแล้ว → "' + lbl + '"'
+        : (zero ? 'เปลี่ยนเป็น "' + lbl + '" — งานไม่คิดเงิน' : 'เปลี่ยนเป็น "' + lbl + '" — ยังไม่อนุมัติ'));
+    });
+    return 'asked';
+  }
   /* รถค้าง: จำขั้นที่ค้างไว้ก่อนเปลี่ยน เพื่อให้ปุ่มเอากลับเข้าคิวพากลับที่เดิมได้จริง
      และเคลียร์ทิ้งทันทีที่ออกจากสถานะนี้ ไม่งั้นรอบหน้าจะพากลับไปที่เก่าของรอบก่อน */
   if(statusKey === 'held'){
@@ -20964,7 +21053,10 @@ function setJobStatus(jobId, statusKey, e){
     job.heldFrom = ''; job.heldAt = '';
   }
   job.status = statusKey;
-  job.statusHistory.push({ status: statusKey, changedAt: nowIso() });
+  // v6.3.0 AB3 — approved กับปลายทางใช้เวลาเดียวกัน (ไม่ย้อน ไม่บวก) ปลายทางยังเป็นรายการสุดท้าย
+  const at = nowIso();
+  if(opts && opts.approveFirst && !jobEverApproved(job)) job.statusHistory.push({ status: 'approved', changedAt: at });
+  job.statusHistory.push({ status: statusKey, changedAt: at });
   statusTapLockAt[jobId] = { at: Date.now(), status: statusKey };   // v5.1.6 ล็อกต่อใบ
   freeBayIfLeaving(job, statusKey);
   saveState(true);
@@ -21000,7 +21092,7 @@ function resumeHeldJob(jobId, e){
   const job = getJob(jobId);
   if(!job) return;
   const back = heldResumeKey(job);
-  setJobStatus(jobId, back);
+  if(setJobStatus(jobId, back) === 'asked') return;   // v6.3.0 — กล่องเตือนอนุมัติเปิดแทน
   flashToast('กลับเข้าคิวแล้ว — สถานะ "' + statusOf(back).label + '"');
 }
 
@@ -21019,12 +21111,12 @@ function setJobStatusFromList(jobId, statusKey, e){
     uiConfirm(`ถอยสถานะ ${v.plate || job.jobNumber} จาก "${statusOf(job.status).label}" กลับเป็น "${statusOf(statusKey).label}"?\n\n(ถ้าตั้งใจกดไปขั้นต่อไป ให้กด "ไม่ถอย")`, () => {
       const j2 = getJob(jobId);
       if(!j2 || j2.status === statusKey) return;
-      setJobStatus(jobId, statusKey);
+      if(setJobStatus(jobId, statusKey) === 'asked') return;   // v6.3.0
       flashToast('ถอยเป็น "' + statusOf(statusKey).label + '" แล้ว');
     }, 'ถอยกลับ', 'ไม่ถอย');
     return;
   }
-  setJobStatus(jobId, statusKey, e);
+  if(setJobStatus(jobId, statusKey, e) === 'asked') return;   // v6.3.0 — กล่องเตือนอนุมัติเปิดแทน toast
   // Marking a car delivered removes it from this list, so say where it went.
   flashToast(statusKey === 'delivered'
     ? 'ส่งมอบแล้ว — ย้ายไปหน้า "ส่งมอบแล้ว"'
@@ -21121,15 +21213,28 @@ function resumeFromAppointment(jobId, e){
   if(e) e.stopPropagation();
   const job = getJob(jobId);
   if(!job) return;
-  job.status = 'repairing';
-  job.statusHistory = job.statusHistory || [];
-  job.statusHistory.push({ status:'repairing', changedAt: nowIso() });
-  job.appointmentDate = '';
-  saveState(true);
-  flashToast('รถกลับมาแล้ว — เริ่มซ่อมแล้ว');
-  render();
-  // ทางเข้าสู่ "กำลังซ่อม" อีกทางหนึ่ง ต้องทวงช่องเหมือนกัน ไม่งั้นรูเดิมยังเปิดอยู่
-  if(!job.bay) openBayPicker(jobId);
+  /* v6.3.0 AB5 / U10 — ใบนัดวันมาทำไม่มี 'approved' → เตือนเหมือนใบอื่น (เจ้าของตอบ 11 ธ.ค.)
+     กล่องขึ้นก่อนแตะสถานะ/วันนัด · ตอนกดอ่านใบใหม่ ถ้าเครื่องอื่นพาออกจากนัดไปแล้ว = จบ */
+  const doIt = decided => {
+    const j = getJob(jobId);
+    if(!j){ if(decided) flashToast('ไม่พบใบงานนี้แล้ว — อาจถูกลบจากเครื่องอื่น'); return; }
+    if(decided && j.status !== 'carout' && j.status !== 'scheduled') return;
+    const approveFirst = !!decided && decided.choice === 'approve';
+    const at = nowIso();
+    j.status = 'repairing';
+    j.statusHistory = j.statusHistory || [];
+    if(approveFirst && !jobEverApproved(j)) j.statusHistory.push({ status:'approved', changedAt: at });
+    j.statusHistory.push({ status:'repairing', changedAt: at });
+    j.appointmentDate = '';
+    if(decided) logApprovalChoice(j, decided.choice, decided.zero, 'repairing');
+    saveState(true);
+    flashToast(approveFirst ? 'อนุมัติแล้ว · รถกลับมาแล้ว — เริ่มซ่อมแล้ว' : 'รถกลับมาแล้ว — เริ่มซ่อมแล้ว');
+    render();
+    // ทางเข้าสู่ "กำลังซ่อม" อีกทางหนึ่ง ต้องทวงช่องเหมือนกัน ไม่งั้นรูเดิมยังเปิดอยู่
+    if(!j.bay) openBayPicker(jobId);
+  };
+  if(needsApprovalWarning(job, 'repairing')) askApprovalSkip(job, 'repairing', (choice, zero) => doIt({ choice, zero }));
+  else doIt(null);
 }
 
 /* ---------------- Warranty (ประกันหลังซ่อม) ----------------
@@ -21157,13 +21262,24 @@ function deliverWithWarranty(jobId, e){
   if(e) e.stopPropagation();
   const job = getJob(jobId);
   if(!job) return;
-  uiChoice('ส่งมอบรถ — ตั้งระยะเวลาประกัน', WARRANTY_OPTIONS.map(o => ({
+  /* v6.3.0 U4 — ถ้าต้องเตือนเรื่องอนุมัติ ถามก่อนกล่องประกัน (D8) และยังไม่เขียนอะไรลงใบ
+     จนกว่าจะเลือกประกัน · ยกเลิกที่กล่องไหนก็ไม่มีอะไรเปลี่ยน (รวม approved) */
+  const askWarranty = decided => uiChoice('ส่งมอบรถ — ตั้งระยะเวลาประกัน', WARRANTY_OPTIONS.map(o => ({
     value: String(o.value), label: o.label, current: (job.warrantyDays||0) === o.value
   })), val => {
-    job.warrantyDays = Number(val) || 0;
-    setJobStatus(jobId, 'delivered');   // saves + frees the bay + renders
-    flashToast('ส่งมอบแล้ว — ' + (job.warrantyDays ? `ประกัน ${warrantyOptionLabel(job.warrantyDays)}` : 'ไม่มีประกัน'));
+    const j = decided ? approvalRecheck(jobId, 'delivered') : getJob(jobId);
+    if(!j) return;
+    if(decided) logApprovalChoice(j, decided.choice, decided.zero, 'delivered');
+    j.warrantyDays = Number(val) || 0;
+    setJobStatus(jobId, 'delivered', null,   // saves + frees the bay + renders
+      decided ? { approvalDecided: true, approveFirst: decided.choice === 'approve' } : undefined);
+    const base = 'ส่งมอบแล้ว — ' + (j.warrantyDays ? `ประกัน ${warrantyOptionLabel(j.warrantyDays)}` : 'ไม่มีประกัน');
+    flashToast(!decided ? base
+      : decided.choice === 'approve' ? 'อนุมัติแล้ว · ' + base
+      : base + (decided.zero ? ' (งานไม่คิดเงิน)' : ' (ยังไม่อนุมัติ)'));
   });
+  if(needsApprovalWarning(job, 'delivered')) askApprovalSkip(job, 'delivered', (choice, zero) => askWarranty({ choice, zero }));
+  else askWarranty(null);
 }
 
 // Editing after the fact — for jobs delivered without going through
@@ -21782,20 +21898,44 @@ function bulkSetStatus(){
   uiChoice(`เปลี่ยนสถานะ — ${ids.length} รายการที่เลือก`,
     SELECTABLE_STATUS_FLOW.map(s => ({ value: s.key, label: s.label })),
     key => {
-      let n = 0;
-      ids.forEach(jobId => {
-        const job = getJob(jobId);
-        if(!job || job.status === key) return;
-        job.status = key;
-        job.statusHistory = job.statusHistory || [];
-        job.statusHistory.push({ status: key, changedAt: nowIso() });
-        freeBayIfLeaving(job, key);
-        n++;
-      });
-      if(!n){ flashToast('ทุกรายการอยู่ในสถานะนี้อยู่แล้ว'); return; }
-      saveState(true);
-      flashToast(`เปลี่ยนเป็น "${statusOf(key).label}" แล้ว ${n} รายการ`);
-      render();
+      /* v6.3.0 AB4 / U5 — ตัดสินทุกใบก่อนแตะใบใดเลย · ถามครั้งเดียว ใช้คำตอบกับทุกใบที่เข้าเกณฑ์
+         ยกเลิก = ไม่มีใบไหนเปลี่ยน (รวมใบที่อนุมัติแล้ว) · saveState ครั้งเดียวหลังลูปเหมือนเดิม */
+      const lbl = statusOf(key).label;
+      const rows = ids.map(getJob).filter(j => j && j.status !== key);
+      const pend = rows.filter(j => needsApprovalWarning(j, key));
+      const M = pend.length, N = rows.length;
+      const apply = choice => {
+        let n = 0, m = 0;
+        ids.forEach(jobId => {
+          const job = getJob(jobId);
+          if(!job || job.status === key) return;
+          const warned = !!choice && needsApprovalWarning(job, key);
+          const zero = warned && jobBestPrice(job) === 0;
+          const at = nowIso();
+          job.status = key;
+          job.statusHistory = job.statusHistory || [];
+          if(choice === 'approve' && warned){ job.statusHistory.push({ status: 'approved', changedAt: at }); m++; }
+          job.statusHistory.push({ status: key, changedAt: at });
+          freeBayIfLeaving(job, key);   // ปลายทางเท่านั้น ไม่ใช่ 'approved'
+          if(warned) logApprovalChoice(job, choice, zero, key);
+          n++;
+        });
+        if(!n){ flashToast('ทุกรายการอยู่ในสถานะนี้อยู่แล้ว'); return; }
+        saveState(true);
+        flashToast(choice === 'approve' ? `อนุมัติ ${m} ใบ · เปลี่ยนเป็น "${lbl}" แล้ว ${n} รายการ`
+          : choice === 'skip' ? `เปลี่ยนเป็น "${lbl}" แล้ว ${n} รายการ — ${M} ใบยังไม่อนุมัติ`
+          : `เปลี่ยนเป็น "${lbl}" แล้ว ${n} รายการ`);
+        render();
+      };
+      if(!M){ apply(null); return; }
+      const plates = pend.slice(0, 3).map(approvalPlate).join(', ') + (M > 3 ? ' +' + (M - 3) : '');
+      const zc = pend.filter(j => jobBestPrice(j) === 0).length, allZero = zc === M;
+      uiChoice((allZero ? M + ' ใบยังไม่มีราคา และยังไม่ได้กดอนุมัติ: ' : M + ' ใบยังไม่ได้กดอนุมัติ: ') + plates, [
+        { value: 'approve', label: 'กดอนุมัติให้ก่อนแล้วไปต่อ', icon: 'check', tone: 'primary',
+          sub: `ลง "อนุมัติ" ให้ ${M} ใบนี้ แล้วเปลี่ยนทั้ง ${N} ใบเป็น "${lbl}"` },
+        { value: 'skip', label: allZero ? 'งานเคลม / ไม่คิดเงิน — ไปต่อ' : 'ไปต่อโดยไม่อนุมัติ', icon: 'forward', tone: 'danger',
+          sub: `เปลี่ยนทั้ง ${N} ใบ · ${M} ใบนี้จะไม่เข้าสรุปในไลน์` + (!allZero && zc ? ` (ในนี้ราคา 0 อยู่ ${zc} ใบ)` : '') }
+      ], apply);
     });
 }
 

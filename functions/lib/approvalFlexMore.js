@@ -49,11 +49,11 @@ function buildMonthFlex(r, S){
   const prevRow = z => row('เดือนก่อน (' + R.prevLabel + ')', F.fmtBaht(z.total, S) + ' (' + z.count + ' คัน)');
   const changeRow = (c, z) => row('เปลี่ยนแปลง', MT.change(c, z, S), { bold: true, valueColor: COLOR.money });
 
-  const rest = [row('อนุมัติ', a.count + ' คัน'), prevRow(p), changeRow(a, p)];
+  const rest = [row('อนุมัติ', a.count + ' คัน')].concat(r.hidePrev ? [] : [prevRow(p), changeRow(a, p)]);
   if(a.claim) rest.push(claimRow(a.claim));
   if(a.bad) rest.push(badRow(a.bad));
   rest.push(separator(), subhead('แยกตามสาขา'));
-  r.sections.forEach(s => { rest.push(dotRow(s.b, s.branchName, F.fmtBaht(s.cur.total, S)), indent([note(MT.changeShort(s.cur, s.prev))])); });
+  r.sections.forEach(s => { rest.push(dotRow(s.b, s.branchName, F.fmtBaht(s.cur.total, S))); if(!r.hidePrev) rest.push(indent([note(MT.changeShort(s.cur, s.prev))])); });
   rest.push(txt('ใช้ราคาปัจจุบันของใบ อาจไม่เท่าผลรวมรายวันพอดี', 'xxs', COLOR.label));
   if(r.truncated) rest.push(warnBox(CAP_WARN));
   const bubbles = [bubble(header(R.title, R.curLabel + ' · ' + hm), 'อนุมัติเดือนนี้ รวม ' + r.sections.length + ' สาขา', a.total, rest, hm, S)];
@@ -62,7 +62,7 @@ function buildMonthFlex(r, S){
     const t = bodyTone(s.b), x = [];
     if(s.cur.claim) x.push(claimRow(s.cur.claim));
     if(s.cur.bad) x.push(badRow(s.cur.bad));
-    x.push(prevRow(s.prev), changeRow(s.cur, s.prev));
+    if(!r.hidePrev) x.push(prevRow(s.prev), changeRow(s.cur, s.prev));
     if(s.truncated) x.push(warnBox(CAP_WARN));
     bubbles.push(bubble(realtimeHeader('สาขา' + s.branchName, R.title + ' · ' + R.curLabel, s.b),
       'อนุมัติเดือนนี้ ' + s.cur.count + ' คัน', s.cur.total, x, hm, S, t));

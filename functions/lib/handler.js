@@ -39,7 +39,7 @@ const { thaiDayKey } = require('./approvalCore.js');
 const { readTotals, buildTotalText } = require('./totalNow.js');
 const FLEX = require('./approvalFlex.js');
 const FLEX_MORE = require('./approvalFlexMore.js');
-const { readMonth, monthText } = require('./monthTotal.js');
+const { readMonth, monthText, parseManual, loadManualFile } = require('./monthTotal.js');
 const { readPending, pendingText } = require('./pendingList.js');
 
 const GROUP_ID_RE = /^C[0-9a-f]{32}$/;
@@ -197,9 +197,10 @@ function createHandler(deps){
   const totalCooldown = new Map(); // groupId -> เวลาที่เริ่มอ่านยอดของ !ยอด ล่าสุด
   // !ยอดเดือน / !ค้าง: สวิตช์ true เป๊ะ + ไฟล์ร่วมมีตัวคิดเงิน · Map cooldown ของใครของมัน (ไม่ใช้ร่วมกับ !ยอด · MB5)
   const moneyShared = ['jobBestPrice', 'jobHasPricedLines', 'fmtMoney'].every(k => typeof S[k] === 'function');
+  const monthManual = Object.prototype.hasOwnProperty.call(deps, 'monthManual') ? parseManual(deps.monthManual) : loadManualFile();
   const REPORTS = {
     month: { on: deps.monthCommandEnabled === true && moneyShared, cmds: MONTH_CMDS, cooldownMs: MONTH_COOLDOWN_MS, cooldown: new Map(),
-      read: n => readMonth(db, totalBranches, n, S), flex: r => FLEX_MORE.buildMonthFlex(r, S), text: r => monthText(r, S) },
+      read: n => readMonth(db, totalBranches, n, S, monthManual), flex: r => FLEX_MORE.buildMonthFlex(r, S), text: r => monthText(r, S) },
     pending: { on: deps.pendingCommandEnabled === true && moneyShared, cmds: PENDING_CMDS, cooldownMs: PENDING_COOLDOWN_MS, cooldown: new Map(),
       read: n => readPending(db, totalBranches, n, S), flex: r => FLEX_MORE.buildPendingFlex(r, S), text: r => pendingText(r, S) }
   };

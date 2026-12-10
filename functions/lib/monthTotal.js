@@ -16,9 +16,10 @@
 //    bad = นับคันไม่นับเงิน · kind n (ราคา 0) = นับคัน (เคลม) ไม่เพิ่มเงิน
 //  - เขียน cache ล้ม = ยังตอบได้ (ครั้งหน้าสร้างใหม่) · อ่านล้ม = throw ให้ผู้เรียกตอบ dbDown
 'use strict';
+const fs = require('fs'), path = require('path');
 const C = require('./approvalCore.js');
 const F = require('./approvalFormat.js');
-const { branchName } = require('./approvalConfig.js');
+const { branchName, BRANCH_NAMES } = require('./approvalConfig.js');
 
 const CACHE_VERSION = 2;                      // 2 = วิธีนับข้อ 7 + ส่วน "วันนี้" จากใบงาน (cache v1 ของวันนี้ถูกสร้างใหม่)
 const MAX_ROWS = 3000;
@@ -114,11 +115,12 @@ function todayMap(jobs, today, S, into){
   return m;
 }
 
-async function buildCache(db, branches, today, R, S, nowIso){
+async function buildCache(db, branches, today, R, S, nowIso, manual){
+  const co = manual ? manual.cutoff : '0000-00-00';
   const look = new Date(Date.parse(R.prevFrom + 'T00:00:00+07:00') - LOOKBACK_DAYS * DAY_MS).toISOString();
   const qs = await Promise.all(branches.map(b =>
     col(db, b, 'jobs').where('createdAt', '>=', look).select(...MONTH_FIELDS).limit(MAX_ROWS + 1).get()));
-  const cache = { v: CACHE_VERSION, day: today, list: branches.slice(), b: {}, todayAt: nowIso, expireAt: dayExpire(today) };
+  const cache = { v: CACHE_VERSION, mv: manual ? manual.cutoff.replace(/-/g, '') : '', day: today, list: branches.slice(), b: {}, todayAt: nowIso, expireAt: dayExpire(today) };
   let rows = 0;
   branches.forEach((b, i) => {
     let docs = qs[i].docs || [];
@@ -127,7 +129,7 @@ async function buildCache(db, branches, today, R, S, nowIso){
     rows += docs.length;
     const jobs = docs.map(d => Object.assign({ id: d.id }, d.data()));
     const yest = shiftKey(today, -1);
-    const cur = countRange(jobs, R.curFrom, yest, S), prev = countRange(jobs, R.prevFrom, R.prevTo, S);
+    const cur = countRange(jobs, R.curFrom > co ? R.curFrom : co, yest, S), prev = countRange(jobs, R.prevFrom > co ? R.prevFrom : co, R.prevTo, S);
     // ids = ทุกใบที่เหตุการณ์แรกก่อนวันนี้ (ในช่วงที่ query) -> สมุดวันนี้/รีเฟรชวันนี้ ไม่นับซ้ำ (1 ใบนับครั้งเดียว)
     const ids = countRange(jobs, '0000-00-00', yest, S).ids;
     cache.b[b] = { cur: cur.z, prev: prev.z, ids, today: todayMap(jobs, today, S), truncated };
@@ -157,16 +159,16 @@ async function refreshToday(db, branches, cache, today, nowIso, S){
 }
 
 // -> { now, today, R, sections: [{ b, branchName, cur, prev, truncated }], truncated, rows, cached }
-async function readMonth(db, branches, n, S){
+async function readMonth(db, branches, n, S, manual){
   const today = C.thaiDayKey(n), R = monthRanges(today), did = C.dayId(today);
   const state = id => db.collection('lineBotState').doc(id);
   const cref = state('apprMonth_' + did);
   const snaps = await Promise.all([cref.get()].concat(branches.map(b => state('apprDay_' + b + '_' + did).get())));
   let cache = snaps[0].exists ? snaps[0].data() : null, rows = 0;
-  const cached = cacheUsable(cache, branches);
+  const cached = cacheUsable(cache, branches) && cache.mv === (manual ? manual.cutoff.replace(/-/g, '') : '');
   const nowIso = new Date(n instanceof Date ? n.getTime() : n).toISOString();   // n = Date หรือ ms
   if(!cached){
-    const built = await buildCache(db, branches, today, R, S, nowIso);
+    const built = await buildCache(db, branches, today, R, S, nowIso, manual);
     cache = built.cache; rows = built.rows;
     try { await cref.set(cache); } catch(e){ /* ตอบได้อยู่ · ครั้งหน้าสร้างใหม่ */ }
   } else {
@@ -179,17 +181,24 @@ async function readMonth(db, branches, n, S){
   }
   const sections = branches.map((b, i) => {
     const c = cache.b[b], cur = Object.assign({}, c.cur), counted = new Set(c.ids);
-    const tmap = c.today || {};
+    const pre = manual && today < manual.cutoff;
+    const tmap = pre ? {} : (c.today || {});
     Object.keys(tmap).forEach(id => { if(!counted.has(id) && validEntry(tmap[id])){ addEntry(cur, tmap[id]); counted.add(id); } });
     const led = snaps[i + 1].exists ? (snaps[i + 1].data() || {}) : {};
-    const jobs = led.jobs && typeof led.jobs === 'object' ? led.jobs : {};
+    const jobs = !pre && led.jobs && typeof led.jobs === 'object' ? led.jobs : {};
     Object.keys(jobs).forEach(id => {
       const e = jobs[id];
       if(e && e.ar === 'approved' && !e.del && !counted.has(id)){ addEntry(cur, e); counted.add(id); }
     });
-    return { b, branchName: branchName(b), cur, prev: Object.assign({}, c.prev), truncated: c.truncated === true };
+    let prev = Object.assign({}, c.prev), cz = cur;
+    if(manual){
+      const dayBefore = shiftKey(manual.cutoff, -1);
+      if(R.curFrom < manual.cutoff) cz = sumZ([cur, manualZ(manual, b, R.curFrom, today < dayBefore ? today : dayBefore)]);
+      if(R.prevFrom < manual.cutoff) prev = sumZ([prev, manualZ(manual, b, R.prevFrom, R.prevTo < dayBefore ? R.prevTo : dayBefore)]);
+    }
+    return { b, branchName: branchName(b), cur: cz, prev, truncated: c.truncated === true };
   });
-  return { now: n, today, R, sections, truncated: sections.some(s => s.truncated), rows, cached };
+  return { hidePrev: !!manual && manual.cutoff.slice(0, 7) === today.slice(0, 7), now: n, today, R, sections, truncated: sections.some(s => s.truncated), rows, cached };
 }
 
 // เปลี่ยนแปลงเทียบเดือนก่อน (ใบรวม/ใบสาขา) · short = บรรทัดย่อยใต้ชื่อสาขา
@@ -210,16 +219,48 @@ const monthSum = (r, k) => sumZ(r.sections.map(s => s[k]));
 
 function monthAlt(r, S){
   const a = monthSum(r, 'cur'), p = monthSum(r, 'prev');
-  return 'ยอดเดือน ' + r.R.monthShort + ' ถึง ' + r.R.d + ' · รวม ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน) · เดือนก่อน ' + F.fmtBaht(p.total, S);
+  return 'ยอดเดือน ' + r.R.monthShort + ' ถึง ' + r.R.d + ' · รวม ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน)' + (r.hidePrev ? '' : ' · เดือนก่อน ' + F.fmtBaht(p.total, S));
 }
 function monthText(r, S){
   const L = [r.R.title + ' · ' + r.R.curLabel];
-  r.sections.forEach(s => L.push('สาขา' + s.branchName + ' ' + F.fmtBaht(s.cur.total, S) + ' (' + s.cur.count + ' คัน) · ' + changeShort(s.cur, s.prev)));
+  r.sections.forEach(s => L.push('สาขา' + s.branchName + ' ' + F.fmtBaht(s.cur.total, S) + ' (' + s.cur.count + ' คัน)' + (r.hidePrev ? '' : ' · ' + changeShort(s.cur, s.prev))));
   const a = monthSum(r, 'cur'), p = monthSum(r, 'prev');
-  L.push('รวม ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน)',
-    'เดือนก่อน (' + r.R.prevLabel + ') ' + F.fmtBaht(p.total, S) + ' (' + p.count + ' คัน)');
+  L.push('รวม ' + F.fmtBaht(a.total, S) + ' (' + a.count + ' คัน)');
+  if(!r.hidePrev) L.push('เดือนก่อน (' + r.R.prevLabel + ') ' + F.fmtBaht(p.total, S) + ' (' + p.count + ' คัน)');
   if(r.truncated) L.push('ข้อมูลเกินเพดาน ตัวเลขอาจไม่ครบ');
   return L.join('\n');
 }
 
-module.exports = { MONTH_FIELDS, MAX_ROWS, monthRanges, readMonth, change, changeShort, monthSum, monthAlt, monthText };
+
+const DAYKEY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const MANUAL_BRANCH_RE = /^[a-z0-9]{1,40}$/;   // เท่ากับ BRANCH_ID_RE ใน approvalConfig.js · คีย์สาขาที่ไม่รู้จัก = ตัดทิ้งเงียบ ๆ
+function parseManual(raw){
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if(typeof raw.cutoff !== 'string' || !DAYKEY.test(raw.cutoff)) return null;
+  if(!raw.days || typeof raw.days !== 'object' || Array.isArray(raw.days)) return null;
+  const days = Object.create(null);
+  for(const k of Object.keys(raw.days)){
+    if(!DAYKEY.test(k)) return null;
+    const d = raw.days[k]; if(!d || typeof d !== 'object' || Array.isArray(d)) return null;
+    const o = Object.create(null);
+    for(const b of Object.keys(d)){
+      if(!MANUAL_BRANCH_RE.test(b) || !own(BRANCH_NAMES, b)) continue;
+      const e = d[b];
+      if(!e || typeof e !== 'object' || !Number.isInteger(e.n) || !Number.isInteger(e.claim) || !Number.isFinite(e.amt)
+        || e.n < 0 || e.claim < 0 || e.claim > e.n || e.amt < 0) return null;
+      o[b] = { n: e.n, claim: e.claim, amt: e.amt };
+    }
+    if(k < raw.cutoff) days[k] = o;      // วัน >= cutoff ไม่ใช้
+  }
+  return { cutoff: raw.cutoff, days };
+}
+function loadManualFile(){
+  try { return parseManual(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'month-manual.json'), 'utf8'))); } catch(e){ return null; }
+}
+function manualZ(m, b, from, to){
+  const z = zero();
+  Object.keys(m.days).forEach(k => { if(k < from || k > to) return; const e = m.days[k][b]; if(!e) return;
+    z.count += e.n; z.claim += e.claim; z.total = r2(z.total + e.amt); });
+  return z;
+}
+module.exports = { parseManual, loadManualFile, MONTH_FIELDS, MAX_ROWS, monthRanges, readMonth, change, changeShort, monthSum, monthAlt, monthText };

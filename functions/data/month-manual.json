@@ -1,0 +1,175 @@
+{
+  "cutoff": "2026-12-11",
+  "days": {
+    "2026-12-10": {
+      "donmueang": {
+        "n": 22,
+        "claim": 3,
+        "amt": 334001
+      },
+      "wongwianyai": {
+        "n": 11,
+        "claim": 2,
+        "amt": 151140
+      },
+      "samutsakhon": {
+        "n": 11,
+        "claim": 0,
+        "amt": 113100
+      }
+    },
+    "2026-12-01": {
+      "donmueang": {
+        "n": 17,
+        "claim": 2,
+        "amt": 296790
+      },
+      "wongwianyai": {
+        "n": 7,
+        "claim": 1,
+        "amt": 63062
+      },
+      "samutsakhon": {
+        "n": 3,
+        "claim": 0,
+        "amt": 35150
+      }
+    },
+    "2026-12-02": {
+      "donmueang": {
+        "n": 14,
+        "claim": 1,
+        "amt": 186400
+      },
+      "wongwianyai": {
+        "n": 9,
+        "claim": 1,
+        "amt": 160680
+      },
+      "samutsakhon": {
+        "n": 5,
+        "claim": 0,
+        "amt": 75400
+      }
+    },
+    "2026-12-03": {
+      "donmueang": {
+        "n": 20,
+        "claim": 1,
+        "amt": 246893.5
+      },
+      "wongwianyai": {
+        "n": 6,
+        "claim": 2,
+        "amt": 75955.55
+      },
+      "samutsakhon": {
+        "n": 6,
+        "claim": 0,
+        "amt": 49660
+      }
+    },
+    "2026-12-04": {
+      "donmueang": {
+        "n": 11,
+        "claim": 2,
+        "amt": 107924
+      },
+      "wongwianyai": {
+        "n": 9,
+        "claim": 1,
+        "amt": 101170.2
+      },
+      "samutsakhon": {
+        "n": 7,
+        "claim": 0,
+        "amt": 45397
+      }
+    },
+    "2026-12-05": {
+      "donmueang": {
+        "n": 22,
+        "claim": 0,
+        "amt": 278318
+      },
+      "wongwianyai": {
+        "n": 16,
+        "claim": 0,
+        "amt": 215703.2
+      },
+      "samutsakhon": {
+        "n": 10,
+        "claim": 2,
+        "amt": 52750
+      }
+    },
+    "2026-12-06": {
+      "donmueang": {
+        "n": 12,
+        "claim": 1,
+        "amt": 124900
+      },
+      "wongwianyai": {
+        "n": 0,
+        "claim": 0,
+        "amt": 0
+      },
+      "samutsakhon": {
+        "n": 11,
+        "claim": 0,
+        "amt": 122245
+      }
+    },
+    "2026-12-07": {
+      "donmueang": {
+        "n": 20,
+        "claim": 0,
+        "amt": 305910
+      },
+      "wongwianyai": {
+        "n": 12,
+        "claim": 0,
+        "amt": 186886.6
+      },
+      "samutsakhon": {
+        "n": 4,
+        "claim": 0,
+        "amt": 30450
+      }
+    },
+    "2026-12-08": {
+      "donmueang": {
+        "n": 13,
+        "claim": 0,
+        "amt": 156700
+      },
+      "wongwianyai": {
+        "n": 8,
+        "claim": 1,
+        "amt": 119210
+      },
+      "samutsakhon": {
+        "n": 7,
+        "claim": 0,
+        "amt": 82900
+      }
+    },
+    "2026-12-09": {
+      "donmueang": {
+        "n": 8,
+        "claim": 3,
+        "amt": 112350
+      },
+      "wongwianyai": {
+        "n": 3,
+        "claim": 0,
+        "amt": 41463.8
+      },
+      "samutsakhon": {
+        "n": 6,
+        "claim": 0,
+        "amt": 80327
+      }
+    }
+  }
+}
