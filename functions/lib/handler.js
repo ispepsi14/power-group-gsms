@@ -31,10 +31,21 @@
 //    สวิตช์ deps.monthCommandEnabled / deps.pendingCommandEnabled === true เป๊ะ · เช็กก่อนจับคำสั่ง (ปิด = เงียบ 0 I/O 0 log)
 //    ลำดับเดียวกับ !ยอด · cooldown แยก Map (60 / 30 วิ) ตั้งแบบ synchronous ก่อน await ของการอ่าน · ไม่แตะธง apprQuota_*
 //    log: step 'month' / 'pending' { result, gid4, n, rows, ms, code, fmt, why } เท่านั้น
+//  - (12 ธ.ค. 2569 line-bot-branch-lookup · spec docs/specs/line-bot-branch-lookup.md)
+//    สาขาของกลุ่ม lineGroups.branch: ไม่มีฟิลด์ = donmueang (ข้อความเหมือน 6.3.0 ทุกตัวอักษร · B1) · donmueang/wongwianyai/samutsakhon/all
+//    ค่าอื่น = T.denied + log 'bad-branch' ไม่อ่าน jobs (fail-closed · A6) · ตัวย่อ !ด4 !ว4 !ส4 ชนะสาขาของกลุ่มเสมอ
+//    ดอนเมือง = path ราก · สาขาอื่น = branches/{b}/… (jobs, vehicles, customers, jobPhotos, Storage jobPrints/jobPhotos)
+//    safePhotoPath ยอมเฉพาะ prefix ของสาขาเดียวกับใบงาน (S7/S8) · ลิงก์ภาพอายุ 2 ชม. ทุกคำตอบ (S9)
+//    ตัวย่อข้ามสาขา (กลุ่มที่ตั้งสาขาเดี่ยวไว้) = log step 'xbranch' { gid4, from, to, result } เท่านั้น (S15)
+//    คำสั่งค้น !ทะเบียน / !ทบ / !โทร: เฉพาะกลุ่ม approved ที่ lookupEnabled === true (อื่น = เงียบ 0 อ่าน) · อ่าน lineLookup/
+//    แล้ว jobs ของสาขาด้วย createdAt >= now-90d + orderBy + limit · เพดาน 300 เอกสาร/คำสั่ง · cooldown 10 วิ + 30 ครั้ง/ชม./กลุ่ม
+//    เจอ 1 คัน = ชุด message เดียวกับ !<ตัวย่อ><คิว> <วันที่> ของใบนั้น · log ของการค้น: step 'lookup' { gid4, type, mode, n, result, ms }
+//    ห้ามทะเบียน เบอร์ ชื่อ hash groupId เต็ม (C13)
 'use strict';
 const { verifySignature } = require('./signature.js');
-const { parseCommand } = require('./command.js');
-const { thaiDayRangeUtc, shiftDay, fmtThaiDate, fmtThaiDateTime, fmtThaiTime } = require('./dates.js');
+const { parseCommand, parseLookup, BRANCH_PREFIX } = require('./command.js');
+const { branchName } = require('./approvalConfig.js');
+const { thaiDayRangeUtc, shiftDay, fmtThaiDate, fmtThaiDateTime, fmtThaiTime, TH_OFFSET_MS, DAY_MS } = require('./dates.js');
 const { thaiDayKey } = require('./approvalCore.js');
 const { readTotals, buildTotalText } = require('./totalNow.js');
 const FLEX = require('./approvalFlex.js');
@@ -55,7 +66,7 @@ const RATE_MAX = 20;
 const NOTICE_EVERY_MS = 60 * 60 * 1000;       // "ยังไม่ได้รับอนุญาต" ชั่วโมงละครั้ง (B2) · lastSeenAt ด้วย (S3 ง)
 const PENDING_MAX = 20;                       // B10
 const PENDING_FRESH_MS = 24 * 3600 * 1000;    // S3 (ก) pending ที่เก่ากว่า 24 ชม. ไม่นับเพดาน
-const SIGNED_URL_TTL_MS = 24 * 3600 * 1000;   // ข้อ 6.5 (ต้องพิสูจน์ C19 บนเครื่องจริง)
+const SIGNED_URL_TTL_MS = 2 * 3600 * 1000;    // line-bot-branch-lookup ข้อ 11.2 / S9: 2 ชม. ทุกคำตอบ (เดิม 24 ชม. · ข้อ 6.5)
 const IMAGE_BUDGET_MS = 9000;                 // ข้อ 6.6 / C23 · เดิม 15000 (H1: สองคำสั่งต้องจบใน ~20 วิ)
 const DB_TIMEOUT_MS = 5000;                   // H2: Firestore ค้าง -> ตัดที่ 5 วิ แล้วตอบ dbDown
 const EVENTS_DEADLINE_MS = 20000;             // H1: เวลารวมของทุก event ใน POST เดียว ก่อนตอบ 200
@@ -74,6 +85,20 @@ const MONTH_COOLDOWN_MS = 60 * 1000;          // !ยอดเดือน ต�
 const PENDING_COOLDOWN_MS = 30 * 1000;        // !ค้าง ต่อกลุ่ม (MS-S3)
 const MONTH_CMDS = ['!ยอดเดือน', '！ยอดเดือน'];
 const PENDING_CMDS = ['!ค้าง', '！ค้าง'];
+// line-bot-branch-lookup
+const GROUP_BRANCHES = ['donmueang', 'wongwianyai', 'samutsakhon', 'all'];   // ค่าที่ยอมของ lineGroups.branch (= firestore.rules)
+const ABBR_BRANCHES = ['donmueang', 'wongwianyai', 'samutsakhon'];            // ลำดับในข้อความ ด ว ส
+const BRANCH_ID_RE = /^[a-z0-9]{1,40}$/;
+const LOOKUP_DAYS = 90;                       // = MAX_DAYS_BACK
+const LOOKUP_COOLDOWN_MS = 10 * 1000;         // 6.2.4: 1 ครั้ง / 10 วิ / กลุ่ม
+const LOOKUP_HOURLY_MAX = 30;                 // 6.2.4: 30 ครั้ง / ชม. / กลุ่ม
+const LOOKUP_NOTICE_MS = 60 * 1000;           // ข้อความ "ค้นถี่เกินไป" ไม่เกิน 1 ครั้ง / นาที / กลุ่ม
+const LOOKUP_MAX_READS = 300;                 // PM ข้อ 3 / C14: เอกสารที่อ่านได้ต่อคำสั่งค้น 1 ครั้ง (ไม่นับ lineGroups / lineBotState)
+const LOOKUP_HITS = 6;                        // lineLookup ต่อสาขา (เกิน 5 = "พบมากกว่า 5 คัน")
+const LOOKUP_MAX_CARS = 5;
+const LOOKUP_JOBS_PER_CAR = 20;               // ใบล่าสุดของรถ (เผื่อใบที่ลบ)
+const LOOKUP_JOBS_PER_CUSTOMER = 50;          // ใบของลูกค้า -> รถหลายคัน · ได้เต็ม limit = "ผลอาจไม่ครบ"
+const LOOKUP_HIST_MAX = 50;                   // ประวัติในคำตอบเต็ม (ลูกค้าเดิม / ครั้งก่อน) เฉพาะ path การค้น
 
 // คำสถานะเดียวกับบรรทัดปิดของ buildLineSummaryText (CLOSING) — ใช้เฉพาะรายการย่อ U2.7
 const CLOSING = { received: 'รอเช็ค', inspecting: 'รอเช็ค', quoted: 'รอลูกค้าตัดสินใจ', approved: 'อนุมัติ',
@@ -99,8 +124,17 @@ const T = {
   notFound: (q, date, prev) => 'ไม่พบคิว ' + q + ' ของวันที่ ' + date + '\nคิวของวันอื่น พิมพ์แบบ !' + q + ' ' + prev,
   timeout: typed => '※ ส่งแค่ข้อความ เตรียมรูปไม่ทันเวลา\nลองพิมพ์ ' + typed + ' ใหม่อีกครั้ง',
   totalOff: 'ยังไม่ได้เปิดบอทสรุปยอด',
-  joinFailed: 'Bot ลงทะเบียนกลุ่มนี้ไม่สำเร็จ (ระบบขัดข้องชั่วคราว)\nให้นำ Bot ออกจากกลุ่ม แล้วเชิญเข้ามาใหม่อีกครั้ง\n\nถ้ายังไม่ได้ แจ้งแอดมินร้าน'
+  joinFailed: 'Bot ลงทะเบียนกลุ่มนี้ไม่สำเร็จ (ระบบขัดข้องชั่วคราว)\nให้นำ Bot ออกจากกลุ่ม แล้วเชิญเข้ามาใหม่อีกครั้ง\n\nถ้ายังไม่ได้ แจ้งแอดมินร้าน',
+  // line-bot-branch-lookup (UX U-B) · ห้ามใส่ !ทะเบียน / !โทร ใน joined (6.2.1 ไม่โฆษณาฟีเจอร์)
+  otherBranches: 'คิวสาขาอื่น: !ด4 ดอนเมือง · !ว4 วงเวียนใหญ่ · !ส4 สมุทรสาคร',
+  lookupHelp: 'ค้นทะเบียน: !ทะเบียน 1กข1234 หรือ !ทะเบียน 1234\nค้นเบอร์: !โทร 0812345678 (พิมพ์ครบทุกหลัก)',
+  lookupCool: 'ค้นถี่เกินไป รอสักครู่\nค้นได้ 1 ครั้งทุก 10 วินาที ไม่เกิน 30 ครั้งต่อชั่วโมง',
+  noJob90: 'ไม่มีใบงานใน 90 วัน ดูในแอพ',
+  tooManyPlate: 'พบมากกว่า 5 คัน พิมพ์ทะเบียนให้ครบ เช่น !ทะเบียน 1กข1234',
+  tooManyPhone: 'พบมากกว่า 5 คัน ดูในแอพ',
+  partial: '※ ผลอาจไม่ครบ ดูในแอพ'
 };
+T.joined = (base => code => base(code) + '\n' + T.otherBranches)(T.joined);
 
 function errCode(e){
   const c = e && e.code;
@@ -160,13 +194,32 @@ function localSameQueueNo(a, b){
   return false;
 }
 
-// path รูปรถที่ยอมเซ็น: jobPhotos/{jobId}/{ไฟล์} เท่านั้น ไม่มี .. % // \ (S5 · C18)
-function safePhotoPath(p, jobId){
+// path ภาพที่ยอมเซ็น (S5 · C18 · line-bot-branch-lookup S7/S8): ไม่มี .. % // \ · ยาว ≤ 300 · ชื่อไฟล์ผ่าน PHOTO_FILE_RE
+//   ใบดอนเมือง (branch ไม่ส่ง / 'donmueang') = jobPhotos/{jobId}/ หรือ jobPrints/{jobId}/ ที่รากเท่านั้น
+//   ใบสาขาอื่น = branches/{branch}/jobPhotos|jobPrints/{jobId}/ ของสาขาเดียวกับใบงานเท่านั้น
+function storagePrefix(branch){
+  if(branch === undefined || branch === null || branch === 'donmueang') return '';
+  return typeof branch === 'string' && BRANCH_ID_RE.test(branch) ? 'branches/' + branch + '/' : null;
+}
+function safePhotoPath(p, jobId, branch){
   if(typeof p !== 'string' || p.length > 300) return null;
   if(/\.\.|%|\/\/|\\/.test(p)) return null;
-  const pre = 'jobPhotos/' + jobId + '/';
-  if(p.indexOf(pre) !== 0) return null;
-  return PHOTO_FILE_RE.test(p.slice(pre.length)) ? p : null;
+  if(typeof jobId !== 'string' || !DOC_ID_RE.test(jobId)) return null;
+  const root = storagePrefix(branch);
+  if(root === null) return null;
+  for(const dir of ['jobPhotos/', 'jobPrints/']){
+    const pre = root + dir + jobId + '/';
+    if(p.indexOf(pre) === 0) return PHOTO_FILE_RE.test(p.slice(pre.length)) ? p : null;
+  }
+  return null;
+}
+const colPath = (branch, c) => (!branch || branch === 'donmueang') ? c : 'branches/' + branch + '/' + c;
+// d/m (เวลาไทย) ของ ISO สำหรับคำสั่งที่ Bot แนะนำ (!ว4 20/10)
+function thaiDM(iso){
+  const t = Date.parse(iso);
+  if(!isFinite(t)) return null;
+  const u = new Date(t + TH_OFFSET_MS);
+  return { y: u.getUTCFullYear(), m: u.getUTCMonth() + 1, d: u.getUTCDate() };
 }
 
 // ---------------------------------------------------------------- ตัวสร้าง handler
@@ -204,6 +257,12 @@ function createHandler(deps){
     pending: { on: deps.pendingCommandEnabled === true && moneyShared, cmds: PENDING_CMDS, cooldownMs: PENDING_COOLDOWN_MS, cooldown: new Map(),
       read: n => readPending(db, totalBranches, n, S), flex: r => FLEX_MORE.buildPendingFlex(r, S), text: r => pendingText(r, S) }
   };
+
+  // line-bot-branch-lookup: สาขาที่ Bot รู้จัก = approvalbot.config.json branches (parseApprovalConfig เก็บไว้แม้บอทยอดปิด)
+  const botBranches = apprCfg && Array.isArray(apprCfg.branches)
+    ? apprCfg.branches.filter(b => typeof b === 'string' && BRANCH_ID_RE.test(b)) : [];
+  const lookupHits = new Map();     // groupId -> [เวลาที่เริ่มค้น] ใน 1 ชม. (cooldown 10 วิ + เพดาน 30)
+  const lookupNotices = new Map();  // groupId -> เวลาที่ตอบ "ค้นถี่เกินไป" ล่าสุด
 
   function log(step, info){
     try { logFn('lineWebhook', Object.assign({ step }, info || {})); } catch(e){}
@@ -352,6 +411,8 @@ function createHandler(deps){
     const report = reportOf(msg.text);                   // สวิตช์ปิด = null -> ไหลต่อเหมือนเดิม (0 I/O · MS-S7)
     if(report) return onReport(ev, deadlineAt, report);
     if(totalOn && isTotalCmd(msg.text)) return onTotal(ev, deadlineAt);   // เทียบสตริงตรงก่อน parseCommand (TB10)
+    const lk = parseLookup(msg.text);                     // !ทะเบียน / !ทบ / !โทร (line-bot-branch-lookup ข้อ 5)
+    if(lk) return onLookup(ev, deadlineAt, lk);
     const cmd = parseCommand(msg.text, now());
     if(!cmd) return;                                       // ไม่ใช่คำสั่ง = เงียบ ไม่ log ข้อความ
     const src = ev.source || {};
@@ -365,6 +426,8 @@ function createHandler(deps){
     }
     const gid = src.groupId;
     if(!GROUP_ID_RE.test(gid || '')){ log('bad-group-id', {}); return; }
+    // S15: log บอกแค่ชนิดคำสั่ง + ตัวย่อสาขา · ห้าม cmd.typed (มีเลขคิว · ผูกกับ log xbranch ได้)
+    const cl = cmd.prefix ? { gid, cmd: 'queue', abbr: BRANCH_PREFIX[cmd.prefix] || '' } : { gid, cmd: 'queue' };
     if(rateLimited('group:' + gid)){ log('rate-limited', { gid }); return; }
     if(!(await claimEvent(ev))) return;
 
@@ -380,15 +443,257 @@ function createHandler(deps){
       notices.set(gid, t); trimMap(notices, 500);
       if(group) await touchLastSeen(gid);
       const isPending = !!group && group.status === 'pending' && /^[A-Z0-9]{4}$/.test(str(group.code));
-      await reply(ev, [textMsg(isPending ? T.pending(group.code) : T.denied)], { gid, cmd: cmd.typed, result: 'not-allowed' });
+      await reply(ev, [textMsg(isPending ? T.pending(group.code) : T.denied)], Object.assign({}, cl, { result: 'not-allowed' }));
       return;
     }
     await touchLastSeen(gid);
 
-    if(cmd.kind === 'bad-date'){ await reply(ev, [textMsg(T.badDate)], { gid, cmd: cmd.typed, result: 'bad-date' }); return; }
-    if(cmd.kind === 'too-old'){ await reply(ev, [textMsg(T.tooOld)], { gid, cmd: cmd.typed, result: 'too-old' }); return; }
-    const out = await answerQuery(cmd, gid, deadlineAt);
-    await reply(ev, out.messages, Object.assign({ gid, cmd: cmd.typed }, out.info));
+    // สาขาของกลุ่ม (line-bot-branch-lookup ข้อ 4.2) · ค่าผิด = ปฏิเสธ ไม่เดาเป็นดอนเมือง (A6)
+    const gb = groupBranchOf(group);
+    if(gb === null){
+      log('bad-branch', { gid });
+      await reply(ev, [textMsg(T.denied)], Object.assign({}, cl, { result: 'bad-branch' }));
+      return;
+    }
+    if(cmd.kind === 'bad-date'){ await reply(ev, [textMsg(T.badDate)], Object.assign({}, cl, { result: 'bad-date' })); return; }
+    if(cmd.kind === 'too-old'){ await reply(ev, [textMsg(T.tooOld)], Object.assign({}, cl, { result: 'too-old' })); return; }
+    const target = cmd.prefix || gb;                       // ตัวย่อชนะเสมอ
+    if(target === 'all'){ await reply(ev, [textMsg(askBranchText(cmd))], Object.assign({}, cl, { result: 'ask-branch' })); return; }
+    if(!branchOpen(target)){ await reply(ev, [textMsg(notOpenText(target, cmd.queue))], Object.assign({}, cl, { result: 'branch-closed' })); return; }
+    // ใส่ชื่อสาขาเมื่อไม่ใช่ดอนเมือง หรือพิมพ์ตัวย่อ · ดอนเมืองไม่มีตัวย่อ = ข้อความเดิมทุกตัวอักษร (B1)
+    const ctx = { branch: target, label: !!cmd.prefix || target !== 'donmueang' };
+    const out = await answerQuery(cmd, { gid }, deadlineAt, ctx);
+    // S15: ตัวย่อข้ามสาขาของกลุ่มที่ตั้งสาขาเดี่ยวไว้ · log ไม่มีเลขคิว ชื่อ เบอร์ ทะเบียน jobId
+    const own = typeof group.branch === 'string' && ABBR_BRANCHES.indexOf(group.branch) >= 0 ? group.branch : null;
+    if(cmd.prefix && own && cmd.prefix !== own){
+      const r = out.info && out.info.result;
+      log('xbranch', { gid4: gid.slice(-4), from: own, to: target,
+        result: r === 'not-found' ? 'notfound' : r === 'duplicate' ? 'dup' : (r === 'db-down' || r === 'format-error') ? 'error' : 'found' });
+    }
+    await reply(ev, out.messages, Object.assign({}, cl, out.info));
+  }
+
+  // ---------------------------------------------------------- สาขา (line-bot-branch-lookup)
+  function groupBranchOf(g){
+    if(!Object.prototype.hasOwnProperty.call(g, 'branch') || g.branch === undefined) return 'donmueang';   // กลุ่มเดิม
+    return GROUP_BRANCHES.indexOf(g.branch) >= 0 ? g.branch : null;
+  }
+  // ดอนเมือง (ราก) เปิดเสมอเหมือนก่อนมีสาขา · สาขาอื่นต้องอยู่ใน approvalbot.config.json branches
+  function branchOpen(b){ return b === 'donmueang' || botBranches.indexOf(b) >= 0; }
+  function openAbbr(){ return ABBR_BRANCHES.filter(branchOpen); }
+  function askBranchText(cmd){
+    const tail = cmd.dateText ? ' ' + cmd.dateText : '';
+    return ['คิว ' + cmd.queue + ' ของสาขาไหน? กลุ่มนี้ต้องใส่ตัวย่อสาขา']
+      .concat(openAbbr().map(b => '!' + BRANCH_PREFIX[b] + cmd.queue + tail + ' ' + branchName(b))).join('\n');
+  }
+  function notOpenText(b, q){
+    return 'ยังไม่เปิดสาขานี้ใน Bot (' + branchName(b) + ')\nใช้ได้: ' +
+      openAbbr().map(x => '!' + BRANCH_PREFIX[x] + q + ' ' + branchName(x)).join(' · ');
+  }
+
+  // ---------------------------------------------------------- !ทะเบียน / !ทบ / !โทร (line-bot-branch-lookup ข้อ 5–6)
+  // ลำดับ: 1:1/room -> notGroup · rate -> claimEvent -> lineGroups approved (ไม่ approved = คำตอบเดียวกับ !4)
+  //   -> lookupEnabled === true (อื่น = เงียบ 0 อ่าน) -> สาขาผิด = denied -> คำค้นผิด = วิธีใช้ -> cooldown/ชั่วโมง -> ค้น
+  // log ทุกบรรทัดใช้ gid4 · ห้ามคำค้น / คีย์ที่แปลงแล้ว / ชื่อ / เบอร์ (C13)
+  async function onLookup(ev, deadlineAt, lk){
+    const t0 = nowMs();
+    const src = ev.source || {};
+    if(src.type !== 'group'){
+      const key = src.type === 'room' ? 'room:' + str(src.roomId) : 'user:' + str(src.userId);
+      if(rateLimited(key)) return;
+      if(!(await claimEvent(ev))) return;
+      await reply(ev, [textMsg(T.notGroup)], { result: 'not-group', source: src.type === 'room' ? 'room' : 'user' });
+      return;
+    }
+    const gid = src.groupId;
+    if(!GROUP_ID_RE.test(gid || '')){ log('bad-group-id', {}); return; }
+    const gid4 = gid.slice(-4);
+    const lg = { gid4 };
+    const base = lk.mode ? { gid4, type: lk.type, mode: lk.mode } : { gid4, type: lk.type };
+    const done = (result, extra) => log('lookup', Object.assign({}, base, { result, ms: nowMs() - t0 }, extra || {}));
+    if(rateLimited('group:' + gid)){ log('rate-limited', lg); return; }
+    if(!(await claimEvent(ev))) return;
+
+    let group;
+    try { const s = await dbq(db.collection('lineGroups').doc(gid).get()); group = s.exists ? (s.data() || {}) : null; }
+    catch(e){ done('db-down', { code: errCode(e) }); await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' }); return; }
+    if(!(group && group.status === 'approved')){
+      // คำตอบเดียวกับ !<คิว> ในกลุ่มนั้น (C11) · ไม่บอกว่ามีคำสั่งค้น
+      const t = nowMs(), last = notices.get(gid);
+      if(last !== undefined && t - last < NOTICE_EVERY_MS){ log('not-allowed-quiet', lg); return; }
+      notices.set(gid, t); trimMap(notices, 500);
+      if(group) await touchLastSeen(gid, gid4);
+      const isPending = !!group && group.status === 'pending' && /^[A-Z0-9]{4}$/.test(str(group.code));
+      await reply(ev, [textMsg(isPending ? T.pending(group.code) : T.denied)], { gid4, result: 'not-allowed' });
+      return;
+    }
+    if(group.lookupEnabled !== true){ done('disabled'); return; }     // 6.2.1 / C10: เงียบ ไม่อ่านข้อมูลลูกค้า
+    const gb = groupBranchOf(group);
+    if(gb === null){
+      log('bad-branch', lg);
+      await reply(ev, [textMsg(T.denied)], { gid4, result: 'bad-branch' });
+      return;
+    }
+    await touchLastSeen(gid, gid4);
+    if(lk.kind !== 'lookup'){ done('help'); await reply(ev, [textMsg(T.lookupHelp)], { gid4, result: 'lookup-help' }); return; }
+    const scope = gb === 'all' ? searchScopeAll() : [gb];
+    if(!scope.length || (gb !== 'all' && !branchOpen(gb))){
+      done('branch-closed');
+      await reply(ev, [textMsg('ยังไม่เปิดสาขานี้ใน Bot (' + branchName(gb) + ')')], { gid4, result: 'branch-closed' });
+      return;
+    }
+
+    // cooldown 10 วิ + 30 ครั้ง/ชม. ต่อกลุ่ม · เช็กและจองแบบ synchronous ก่อน await ของการค้น (2 event พร้อมกัน = ค้นครั้งเดียว)
+    const tc = nowMs();
+    const hits = (lookupHits.get(gid) || []).filter(x => tc - x < 3600 * 1000);
+    const lastHit = hits.length ? hits[hits.length - 1] : undefined;
+    if((lastHit !== undefined && tc - lastHit < LOOKUP_COOLDOWN_MS) || hits.length >= LOOKUP_HOURLY_MAX){
+      lookupHits.set(gid, hits);
+      const ln = lookupNotices.get(gid);
+      if(ln !== undefined && tc - ln < LOOKUP_NOTICE_MS){ done('cooldown-quiet'); return; }
+      lookupNotices.set(gid, tc); trimMap(lookupNotices, 500);
+      done('cooldown');
+      await reply(ev, [textMsg(T.lookupCool)], { gid4, result: 'cooldown' });
+      return;
+    }
+    const left = (deadlineAt || Infinity) - tc - REPLY_RESERVE_MS;
+    if(left < TOTAL_MIN_BUDGET_MS){ done('db-down', { code: 'no-budget' }); await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' }); return; }
+    hits.push(tc); lookupHits.set(gid, hits); trimMap(lookupHits, 500);
+
+    let found;
+    try { found = await withTimeout(searchCars(lk, scope, tc), Math.max(1, Math.min(2 * dbTimeoutMs, left))); }
+    catch(e){ done('db-down', { code: errCode(e) }); await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' }); return; }
+
+    const scopeName = gb === 'all' ? 'ทุกสาขา' : branchName(gb);
+    const partialLine = found.partial ? '\n' + T.partial : '';
+    if(found.over){
+      done('too-many', { n: found.cars.length });
+      await reply(ev, [textMsg(lk.type === 'phone' ? T.tooManyPhone : T.tooManyPlate)], { gid4, result: 'too-many' });
+      return;
+    }
+    if(!found.cars.length){
+      const text = found.matched ? T.noJob90
+        : (lk.type === 'phone' ? 'ไม่พบเบอร์ลงท้าย ' + lk.key.slice(-4) : 'ไม่พบทะเบียน ' + lk.key) + ' ใน 90 วัน (' + scopeName + ')';
+      done(found.matched ? 'no-job' : 'not-found', { n: 0 });
+      await reply(ev, [textMsg(text + partialLine)], { gid4, result: found.matched ? 'no-job' : 'not-found' });
+      return;
+    }
+    if(found.cars.length === 1){
+      const car = found.cars[0];
+      if(!car.job){ done('no-job', { n: 1 }); await reply(ev, [textMsg(T.noJob90 + partialLine)], { gid4, result: 'no-job' }); return; }
+      // PM ข้อ 1: ชุด message เดียวกับ !<ตัวย่อ><คิว> <วันที่> ของใบนั้น (ฟังก์ชันเดียวกัน)
+      const dm = thaiDM(car.job.createdAt) || {};
+      const q = str(car.job.queueNo).trim();
+      const cmd = { kind: 'query', queue: q, y: dm.y, m: dm.m, d: dm.d, prefix: car.branch,
+        typed: '!' + (BRANCH_PREFIX[car.branch] || '') + q + ' ' + dm.d + '/' + dm.m };
+      const room = LOOKUP_MAX_READS - found.reads - 3 - MAX_PHOTO_ROWS_CHECKED;
+      const ctx = { branch: car.branch, label: true,
+        hist: { since: found.since, limit: Math.max(1, Math.min(LOOKUP_HIST_MAX, Math.floor(room / 2))) },
+        extraStatus: found.partial ? [T.partial] : [] };
+      const out = await fullAnswer(car.job.id, cmd, lg, t0, deadlineAt, ctx);
+      done(out.info && out.info.result === 'db-down' ? 'db-down' : 'full', { n: 1 });
+      await reply(ev, out.messages, { gid4, result: 'lookup-full' });
+      return;
+    }
+    // 2–5 คัน: ข้อความเดียว ไม่มีภาพ ไม่มีชื่อ/เบอร์ (UX B-6)
+    let text;
+    try { text = await carListText(found, scopeName); }
+    catch(e){ done('db-down', { code: errCode(e) }); await reply(ev, [textMsg(T.dbDown)], { gid4, result: 'db-down' }); return; }
+    done('list', { n: found.cars.length });
+    await reply(ev, [textMsg(text)], { gid4, result: 'lookup-list' });
+  }
+
+  // สาขาที่กลุ่มรวมค้น: ด ว ส ที่เปิด ตามด้วยสาขาอื่นใน config
+  function searchScopeAll(){
+    return openAbbr().concat(botBranches.filter(b => ABBR_BRANCHES.indexOf(b) < 0));
+  }
+
+  // lineLookup -> รถ -> ใบล่าสุดใน 90 วันของแต่ละคัน · คืน { cars:[{branch, vehicleId, job|null}], over, matched, partial, reads, since }
+  //   ทุก query jobs: where id ==, createdAt >= since, orderBy createdAt desc, limit, select DAY_FIELDS (S10 · ต้องมี composite index)
+  //   อ่านรวมไม่เกิน LOOKUP_MAX_READS · ชนเพดาน / ได้เต็ม limit ของลูกค้า = partial
+  async function searchCars(lk, scope, nowT){
+    const since = new Date(nowT - LOOKUP_DAYS * DAY_MS).toISOString();
+    const R = { cars: [], over: false, matched: false, partial: false, reads: 0, since };
+    const room = () => LOOKUP_MAX_READS - R.reads;
+    const field = lk.type === 'phone' ? 'branchPhones' : (lk.mode === 'num' ? 'branchPlateNum' : 'branchPlate');
+    const op = lk.type === 'phone' ? 'array-contains' : '==';
+    const snaps = await Promise.all(scope.map(b =>
+      dbq(db.collection('lineLookup').where(field, op, b + '|' + lk.key).limit(LOOKUP_HITS).get())));
+    const hits = [], seen = new Set();
+    snaps.forEach((s, i) => {
+      R.reads += s.docs.length;
+      s.docs.forEach(d => {
+        const x = d.data() || {};
+        const id = lk.type === 'phone' ? x.customerId : x.vehicleId;
+        if(x.branch !== scope[i] || typeof id !== 'string' || !DOC_ID_RE.test(id)) return;   // ไม่ข้ามสาขา
+        const k = scope[i] + '/' + id;
+        if(!seen.has(k)){ seen.add(k); hits.push({ branch: scope[i], id }); }
+      });
+    });
+    if(!hits.length) return R;
+    R.matched = true;
+    if(hits.length > LOOKUP_MAX_CARS){ R.over = true; R.cars = hits; return R; }
+    const jobsQ = (b, f, id, lim) => dbq(db.collection(colPath(b, 'jobs')).where(f, '==', id).where('createdAt', '>=', since)
+      .orderBy('createdAt', 'desc').limit(lim).select(...DAY_FIELDS).get());
+    const per = Math.floor(room() / hits.length);
+    if(per < 1){ R.partial = true; return R; }
+    if(lk.type !== 'phone'){
+      const lim = Math.min(LOOKUP_JOBS_PER_CAR, per);
+      const rs = await Promise.all(hits.map(h => jobsQ(h.branch, 'vehicleId', h.id, lim)));
+      rs.forEach((s, i) => {
+        R.reads += s.docs.length;
+        const rows = s.docs.map(d => Object.assign({}, d.data() || {}, { id: d.id }));
+        const job = rows.find(j => !j.deletedAt) || null;
+        if(!job && rows.length >= lim) R.partial = true;
+        R.cars.push({ branch: hits[i].branch, vehicleId: hits[i].id, job });
+      });
+    } else {
+      const lim = Math.min(LOOKUP_JOBS_PER_CUSTOMER, per);
+      const rs = await Promise.all(hits.map(h => jobsQ(h.branch, 'customerId', h.id, lim)));
+      const byCar = new Map();
+      rs.forEach((s, i) => {
+        R.reads += s.docs.length;
+        if(s.docs.length >= lim) R.partial = true;            // ใบเก่ากว่านี้อาจมีรถคันอื่น
+        s.docs.forEach(d => {
+          const j = Object.assign({}, d.data() || {}, { id: d.id });
+          const vid = typeof j.vehicleId === 'string' && DOC_ID_RE.test(j.vehicleId) ? j.vehicleId : null;
+          if(!vid || j.deletedAt) return;
+          const k = hits[i].branch + '/' + vid;
+          if(!byCar.has(k)) byCar.set(k, { branch: hits[i].branch, vehicleId: vid, job: j });   // เรียงใหม่ก่อน = ใบแรกคือล่าสุด
+        });
+      });
+      R.cars = Array.from(byCar.values());
+      if(R.cars.length > LOOKUP_MAX_CARS) R.over = true;
+    }
+    // ใหม่ -> เก่า · คันที่ไม่มีใบใน 90 วันไว้ท้าย
+    R.cars.sort((a, b) => {
+      const x = a.job ? str(a.job.createdAt) : '', y = b.job ? str(b.job.createdAt) : '';
+      return x === y ? 0 : x < y ? 1 : -1;
+    });
+    return R;
+  }
+
+  async function carListText(found, scopeName){
+    const cars = found.cars;
+    const vehicles = {};
+    const budget = LOOKUP_MAX_READS - found.reads;
+    const want = cars.slice(0, Math.max(0, budget));
+    if(want.length < cars.length) found.partial = true;
+    await Promise.all(want.map(c => dbq(db.collection(colPath(c.branch, 'vehicles')).doc(c.vehicleId).get())
+      .then(s => { if(s.exists) vehicles[c.branch + '/' + c.vehicleId] = s.data() || {}; })));
+    const lines = ['พบ ' + cars.length + ' คัน (' + scopeName + ') พิมพ์คำสั่งเพื่อดูเต็ม'];
+    cars.forEach((c, i) => {
+      const v = vehicles[c.branch + '/' + c.vehicleId] || {};
+      lines.push((i + 1) + ') ' + (str(v.plate).trim().slice(0, 20) || '-') + ' · ' + ((str(v.brand) + ' ' + str(v.model)).trim() || '-'));
+      if(!c.job){ lines.push('   ไม่มีใบงานใน 90 วัน'); return; }
+      const dm = thaiDM(c.job.createdAt);
+      const q = str(c.job.queueNo).trim();
+      lines.push('   ' + (dm ? fmtThaiDate(dm.y, dm.m, dm.d) : '-') + ' · คิว ' + (q || '-') + ' · ' + (CLOSING[c.job.status] || 'รอเช็ค'));
+      const ab = BRANCH_PREFIX[c.branch];
+      lines.push(ab && dm && /^[A-Za-z]{0,2}\d{1,3}$/.test(q) ? '   พิมพ์ !' + ab + q + ' ' + dm.d + '/' + dm.m + ' เพื่อดูเต็ม' : '   ดูในแอพ');
+    });
+    if(found.partial) lines.push(T.partial);
+    return lines.join('\n');
   }
 
   // ---------------------------------------------------------- !ยอด (line-total-command)
@@ -540,39 +845,43 @@ function createHandler(deps){
   }
 
   // ---------------------------------------------------------- หาใบงาน
-  async function answerQuery(cmd, gid, deadlineAt){
+  // ctx = { branch, label } · lg = ตัวระบุใน log ({ gid } ของ !<คิว> เดิม / { gid4 } ของการค้น)
+  async function answerQuery(cmd, lg, deadlineAt, ctx){
     const t0 = nowMs();
     const q = cmd.queue;
+    const br = ctx.branch;
     const range = thaiDayRangeUtc(cmd.y, cmd.m, cmd.d);
     const dateLabel = fmtThaiDate(cmd.y, cmd.m, cmd.d);
     const prev = shiftDay(cmd.y, cmd.m, cmd.d, -1);
     let found;
     try {
       // range บนฟิลด์เดียว ห้าม where queueNo (ต้องมี composite index และ "04" ต้องเท่ากับ "4") · BR-1
-      const day = await dbq(db.collection('jobs').where('createdAt', '>=', range.start).where('createdAt', '<', range.end)
+      const day = await dbq(db.collection(colPath(br, 'jobs')).where('createdAt', '>=', range.start).where('createdAt', '<', range.end)
         .select(...DAY_FIELDS).get());
       found = day.docs.map(d => Object.assign({}, d.data() || {}, { id: d.id }))
         .filter(j => !j.deletedAt && sameQueueNo(j.queueNo, q));
     } catch(e){
-      log('jobs-error', { gid, code: errCode(e) });
+      log('jobs-error', Object.assign({}, lg, { code: errCode(e) }));
       return { messages: [textMsg(T.dbDown)], info: { result: 'db-down' } };
     }
     if(found.length === 0){
-      return { messages: [textMsg(T.notFound(q, dateLabel, prev.d + '/' + prev.m))],
-               info: { found: 0, result: 'not-found', ms: nowMs() - t0 } };
+      const text = ctx.label
+        ? 'ไม่พบคิว ' + q + ' (' + branchName(br) + ') ของวันที่ ' + dateLabel + '\nคิวของวันอื่น พิมพ์แบบ !' + (BRANCH_PREFIX[br] || '') + q + ' ' + prev.d + '/' + prev.m
+        : T.notFound(q, dateLabel, prev.d + '/' + prev.m);
+      return { messages: [textMsg(text)], info: { found: 0, result: 'not-found', ms: nowMs() - t0 } };
     }
-    if(found.length > 1) return listDuplicates(found, q, dateLabel, gid, t0);
-    return fullAnswer(found[0].id, cmd, gid, t0, deadlineAt);
+    if(found.length > 1) return listDuplicates(found, q, dateLabel, lg, t0, ctx);
+    return fullAnswer(found[0].id, cmd, lg, t0, deadlineAt, ctx);
   }
 
   // หลายใบ: ข้อความเดียว ไม่มีรูป ไม่มีชื่อ/เบอร์ ทะเบียนไม่มีจังหวัด (U2.7 · C11)
-  async function listDuplicates(found, q, dateLabel, gid, t0){
+  async function listDuplicates(found, q, dateLabel, lg, t0, ctx){
     found.sort(byCreatedAt);
     const vids = Array.from(new Set(found.map(j => j.vehicleId).filter(v => typeof v === 'string' && DOC_ID_RE.test(v))));
     const vehicles = {};
-    await Promise.all(vids.map(v => dbq(db.collection('vehicles').doc(v).get())
-      .then(s => { if(s.exists) vehicles[v] = s.data() || {}; }, e => log('vehicle-error', { gid, code: errCode(e) }))));
-    const lines = ['คิว ' + q + ' ของวันที่ ' + dateLabel + ' มี ' + found.length + ' ใบ'];
+    await Promise.all(vids.map(v => dbq(db.collection(colPath(ctx.branch, 'vehicles')).doc(v).get())
+      .then(s => { if(s.exists) vehicles[v] = s.data() || {}; }, e => log('vehicle-error', Object.assign({}, lg, { code: errCode(e) })))));
+    const lines = ['คิว ' + q + (ctx.label ? ' (' + branchName(ctx.branch) + ')' : '') + ' ของวันที่ ' + dateLabel + ' มี ' + found.length + ' ใบ'];
     found.forEach((j, i) => {
       const v = vehicles[j.vehicleId] || {};
       lines.push((i + 1) + ') ' + (str(j.jobNumber).trim() || '-') + ' · ' + (str(v.plate).trim() || '-'));
@@ -607,21 +916,29 @@ function createHandler(deps){
       .sort((a, b) => vt(b) - vt(a)).slice(0, 20);
   }
 
-  async function fullAnswer(jobId, cmd, gid, t0, deadlineAt){
+  // ctx = { branch, label, hist?, extraStatus? } · hist ({ since, limit }) มีเฉพาะ path การค้น (PM ข้อ 2 · S10)
+  async function fullAnswer(jobId, cmd, lg, t0, deadlineAt, ctx){
+    ctx = ctx || { branch: 'donmueang', label: false };
+    const br = ctx.branch;
+    const jobsCol = () => db.collection(colPath(br, 'jobs'));
+    const H = ctx.hist;
+    const histQ = (f, v) => H ? jobsCol().where(f, '==', v).where('createdAt', '>=', H.since).orderBy('createdAt', 'desc').limit(H.limit)
+                              : jobsCol().where(f, '==', v);
     let job, vehicle, customer, seenBefore, lastService;
     try {
-      const js = await dbq(db.collection('jobs').doc(jobId).get());
+      const js = await dbq(jobsCol().doc(jobId).get());
       if(!js.exists) return { messages: [textMsg(T.dbDown)], info: { result: 'db-down' } };
       job = Object.assign({}, js.data() || {}, { id: jobId });
       if(job.queueNo !== undefined && job.queueNo !== null) job.queueNo = String(job.queueNo);   // BR-1 (ข)
       const vid = typeof job.vehicleId === 'string' && DOC_ID_RE.test(job.vehicleId) ? job.vehicleId : null;
       const cid = typeof job.customerId === 'string' && DOC_ID_RE.test(job.customerId) ? job.customerId : null;
       const [vs, cs, hist, cjobs] = await Promise.all([
-        vid ? dbq(db.collection('vehicles').doc(vid).get()) : null,
-        cid ? dbq(db.collection('customers').doc(cid).get()) : null,
-        // equality ฟิลด์เดียว ไม่ orderBy / limit (ไม่ต้องมี composite index · BR-2)
-        vid ? dbq(db.collection('jobs').where('vehicleId', '==', vid).select(...HISTORY_FIELDS).get()) : null,
-        cid ? dbq(db.collection('jobs').where('customerId', '==', cid).select('deletedAt').get()) : null
+        vid ? dbq(db.collection(colPath(br, 'vehicles')).doc(vid).get()) : null,
+        cid ? dbq(db.collection(colPath(br, 'customers')).doc(cid).get()) : null,
+        // !<คิว>: equality ฟิลด์เดียว ไม่ orderBy / limit (ไม่ต้องมี composite index · BR-2 · B1 ไม่เปลี่ยน)
+        // การค้น: + createdAt >= now-90d + orderBy + limit (S10 · composite index ใน firestore.indexes.json)
+        vid ? dbq(histQ('vehicleId', vid).select(...HISTORY_FIELDS).get()) : null,
+        cid ? dbq(histQ('customerId', cid).select('deletedAt').get()) : null
       ]);
       vehicle = vs && vs.exists ? (vs.data() || {}) : {};
       customer = cs && cs.exists ? (cs.data() || {}) : {};
@@ -631,7 +948,7 @@ function createHandler(deps){
       seenBefore = repeat || previousRows(rows, job).length > 0;
       lastService = summarize(S.pickLastService(rows, job));
     } catch(e){
-      log('job-read-error', { gid, code: errCode(e) });
+      log('job-read-error', Object.assign({}, lg, { code: errCode(e) }));
       return { messages: [textMsg(T.dbDown)], info: { result: 'db-down' } };
     }
 
@@ -641,7 +958,7 @@ function createHandler(deps){
       main = S.formatLineSummary(job, { vehicle, customer, seenBefore, lastService, priceNote: '',
         prevDate: null, prevWork: null, queueFallback: '', fmtDate: S.fmtDateBEBangkok });
     } catch(e){
-      log('format-error', { gid, code: errCode(e) });
+      log('format-error', Object.assign({}, lg, { code: errCode(e) }));
       return { messages: [textMsg(T.dbDown)], info: { result: 'format-error' } };
     }
     let grand = NaN;
@@ -654,7 +971,7 @@ function createHandler(deps){
     let timer = null;
     const budget = new Promise(r => { timer = setTimeout(() => r(null), budgetMs); if(timer && timer.unref) timer.unref(); });
     const media = await Promise.race([
-      prepareMedia(job, cmd, grand, gid).catch(e => { log('media-error', { gid, code: errCode(e) }); return null; }),
+      prepareMedia(job, cmd, grand, lg, br).catch(e => { log('media-error', Object.assign({}, lg, { code: errCode(e) })); return null; }),
       budget]);
     if(timer) clearTimeout(timer);
 
@@ -665,6 +982,9 @@ function createHandler(deps){
     } else {
       status = media.status; extra = media.messages; info = Object.assign({ found: 1, result: 'full' }, media.info);
     }
+    // บรรทัดสถานะแรก = ชื่อสาขา (เมื่อไม่ใช่ดอนเมือง หรือพิมพ์ตัวย่อ / มาจากการค้น) · ดอนเมืองไม่มีตัวย่อ = ไม่มีบรรทัดนี้ (B1)
+    if(ctx.label) status = ['※ สาขา' + branchName(br)].concat(status);
+    if(Array.isArray(ctx.extraStatus) && ctx.extraStatus.length) status = status.concat(ctx.extraStatus);
     info.ms = nowMs() - t0;
     return { messages: [textMsg(fitText(main, status))].concat(extra).slice(0, 5), info };
   }
@@ -674,7 +994,7 @@ function createHandler(deps){
     try { const r = await bucket.file(p).getMetadata(); return (Array.isArray(r) ? r[0] : r) || {}; }
     catch(e){ return null; }   // หาไม่เจอ = ถือว่ายังไม่ได้ปริ้น / ไฟล์หาย
   }
-  // Signed URL V4 อ่านอย่างเดียว อายุ 24 ชม. (ห้ามใช้ download token URL · ข้อ 6.5) · URL ห้ามลง log
+  // Signed URL V4 อ่านอย่างเดียว อายุ 2 ชม. (S9 · ห้ามใช้ download token URL · ข้อ 6.5) · URL ห้ามลง log
   async function sign(p){
     try {
       const r = await bucket.file(p).getSignedUrl({ version: 'v4', action: 'read', expires: nowMs() + SIGNED_URL_TTL_MS });
@@ -686,13 +1006,14 @@ function createHandler(deps){
   // ของ @google-cloud/storage: customMetadata ของ Firebase อยู่ที่ metadata.metadata
   const customMeta = m => (m && (m.metadata || m.customMetadata)) || {};
 
-  async function prepareMedia(job, cmd, grand, gid){
+  async function prepareMedia(job, cmd, grand, lg, br){
     const jobId = job.id;
-    if(!DOC_ID_RE.test(jobId)){
+    const root = storagePrefix(br);
+    if(!DOC_ID_RE.test(jobId) || root === null){
       return { status: ['※ ยังไม่ได้ปริ้นใบเสนอราคา', '※ ยังไม่ได้ปริ้นใบรับรถ', '※ ใบนี้ไม่มีรูปรถ'], messages: [], info: {} };
     }
-    const base = 'jobPrints/' + jobId + '/';
-    const [quote, receipt, photos] = await Promise.all([prepareQuote(base, grand), prepareReceipt(base), preparePhotos(job, cmd, gid)]);
+    const base = root + 'jobPrints/' + jobId + '/';   // ดอนเมือง = ราก · สาขาอื่น = branches/{b}/jobPrints/
+    const [quote, receipt, photos] = await Promise.all([prepareQuote(base, grand), prepareReceipt(base), preparePhotos(job, cmd, lg, br)]);
     // ลำดับ message (U3): ใบเสนอราคาหน้า 1 -> หน้า 2 -> ใบรับรถ -> อัลบั้มรูปรถ · ลำดับบรรทัด ※ ตาม U2.5
     return { status: quote.status.concat(receipt.status, photos.status),
              messages: quote.messages.concat(receipt.messages, photos.messages),
@@ -734,20 +1055,20 @@ function createHandler(deps){
     return { status: [], messages: [imageMsg(u)], result: 'ok' };
   }
 
-  async function preparePhotos(job, cmd, gid){
+  async function preparePhotos(job, cmd, lg, br){
     let rows;
     try {
-      const s = await dbq(db.collection('jobPhotos').where('jobId', '==', job.id).get());   // ไม่ orderBy (BR-2) เรียงเอง
+      const s = await dbq(db.collection(colPath(br, 'jobPhotos')).where('jobId', '==', job.id).get());   // ไม่ orderBy (BR-2) เรียงเอง
       rows = s.docs.map(d => Object.assign({}, d.data() || {}, { __id: d.id }));
     } catch(e){
-      log('photos-error', { gid, code: errCode(e) });
+      log('photos-error', Object.assign({}, lg, { code: errCode(e) }));
       return { status: ['※ โหลดรูปรถไม่ได้ ลองพิมพ์ ' + cmd.typed + ' ใหม่'], messages: [], result: 'query-failed' };
     }
     const total = rows.length;
     if(!total) return { status: ['※ ใบนี้ไม่มีรูปรถ'], messages: [], result: 'none' };
     // ลำดับเดียวกับแกลเลอรี (createdAt น้อยไปมาก) · ใช้ path เท่านั้น ห้ามใช้ url ในเอกสาร (C18)
     rows.sort(byCreatedAt);
-    const cand = rows.slice(0, MAX_PHOTO_ROWS_CHECKED).map(r => safePhotoPath(r.path, job.id));
+    const cand = rows.slice(0, MAX_PHOTO_ROWS_CHECKED).map(r => safePhotoPath(r.path, job.id, br));   // สาขาเดียวกับใบงานเท่านั้น (B7)
     const ok = await Promise.all(cand.map(p => p ? meta(p).then(m => !!m) : false));
     const good = cand.filter((p, i) => p && ok[i]);
     // เซ็นพร้อมกันทุกรูป (เดิมทีละรูป · H1) · Promise.all คืนผลตามลำดับ input ลำดับรูปจึงเหมือนเดิม
@@ -847,4 +1168,4 @@ function createHandler(deps){
   };
 }
 
-module.exports = { createHandler, CLOSING, SIGNED_URL_TTL_MS, IMAGE_BUDGET_MS, DB_TIMEOUT_MS, EVENTS_DEADLINE_MS };
+module.exports = { createHandler, safePhotoPath, CLOSING, SIGNED_URL_TTL_MS, IMAGE_BUDGET_MS, DB_TIMEOUT_MS, EVENTS_DEADLINE_MS };

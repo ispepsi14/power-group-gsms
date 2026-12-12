@@ -96,6 +96,43 @@ if(lineBotEnabled()){
     invoker: 'public',          // LINE เรียกโดยไม่มี Google auth — ความปลอดภัยมาจากการตรวจลายเซ็น
     secrets: [LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN]
   }, handler);
+
+  // ดัชนีค้นทะเบียน/เบอร์ lineLookup/ ของคำสั่ง !ทะเบียน / !โทร (12 ธ.ค. 2569 · spec docs/specs/line-bot-branch-lookup.md ข้อ 7.2 / 11.4)
+  //   ตรรกะทั้งหมดใน lib/lineLookup.js · เขียนแค่ lineLookup/ (client อ่าน/เขียนไม่ได้: firestore.rules ไม่มี match = catch-all deny)
+  //   ไม่ใช้ secret · สาขาที่ทำดัชนี = ดอนเมือง (ราก) + approvalbot.config.json branches (ชุดเดียวกับที่ Bot ค้น)
+  //   ต้อง deploy firestore.indexes.json ให้ "Enabled" ก่อน lineWebhook ตัวใหม่ (query jobs ต่อรถ/ลูกค้า + createdAt)
+  //   deploy (เจ้าของสั่งเอง): firebase deploy --only functions:linebot:lineWebhook,functions:linebot:lineLookupVehicleRoot,
+  //     functions:linebot:lineLookupCustomerRoot,functions:linebot:lineLookupVehicleBranch,functions:linebot:lineLookupCustomerBranch,
+  //     functions:linebot:lineLookupBackfill
+  //   backfill ครั้งแรก: Google Cloud Console -> Cloud Scheduler -> งานของ lineLookupBackfill -> Force run
+  //     (ไม่มี HTTPS endpoint ใหม่ คนนอกเรียกไม่ได้) · รอบปกติวันที่ 1 ทุกเดือน 03:15 ไทย = ซ่อมดัชนีที่คลาด (idempotent · ไม่เปลี่ยน = เขียน 0)
+  const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+  const { onSchedule } = require('firebase-functions/v2/scheduler');
+  const LL = require('./lib/lineLookup.js');   // ใช้ผ่าน LL.x ตอนเรียกเท่านั้น
+  const lookupDb = getFirestore();
+  const lookupBranches = ['donmueang'].concat((approvalCfg.branches || []).filter(b => b !== 'donmueang'));
+  const lookupOpts = { region: 'asia-southeast1', memory: '256MiB', cpu: 1, timeoutSeconds: 30, maxInstances: 3, concurrency: 40,
+    retry: false, serviceAccount: 'line-bot@power-group-gsms.iam.gserviceaccount.com' };
+  const sourceEvent = (branch, kind, id, event) => {
+    const before = event.data && event.data.before, after = event.data && event.data.after;
+    return { branch, kind, id, before: before && before.exists ? before.data() : null, after: after && after.exists ? after.data() : null };
+  };
+  // ราก = ดอนเมือง · branches/{branchId}/… = สาขานั้น (branchId 'donmueang' ใต้ branches/ ทิ้ง · สาขานอก config ทิ้ง)
+  const onSource = (kind, idKey, fromBranch) => event => {
+    const branch = fromBranch ? event.params.branchId : 'donmueang';
+    if(fromBranch && branch === 'donmueang') return null;
+    if(lookupBranches.indexOf(branch) < 0) return null;
+    return LL.onSourceWritten(lookupDb, sourceEvent(branch, kind, event.params[idKey], event));
+  };
+  exports.lineLookupVehicleRoot = onDocumentWritten(Object.assign({ document: 'vehicles/{vehicleId}' }, lookupOpts), onSource('v', 'vehicleId', false));
+  exports.lineLookupCustomerRoot = onDocumentWritten(Object.assign({ document: 'customers/{customerId}' }, lookupOpts), onSource('c', 'customerId', false));
+  exports.lineLookupVehicleBranch = onDocumentWritten(Object.assign({ document: 'branches/{branchId}/vehicles/{vehicleId}' }, lookupOpts), onSource('v', 'vehicleId', true));
+  exports.lineLookupCustomerBranch = onDocumentWritten(Object.assign({ document: 'branches/{branchId}/customers/{customerId}' }, lookupOpts), onSource('c', 'customerId', true));
+  exports.lineLookupBackfill = onSchedule({ schedule: '15 3 1 * *', timeZone: 'Asia/Bangkok', region: 'asia-southeast1', memory: '512MiB', cpu: 1,
+    timeoutSeconds: 540, maxInstances: 1, retryCount: 0, serviceAccount: 'line-bot@power-group-gsms.iam.gserviceaccount.com' }, async () => {
+    const r = await LL.backfill(lookupDb, { branches: lookupBranches });
+    logger.info('lineLookupBackfill', r);   // จำนวนเท่านั้น (ไม่มีทะเบียน/เบอร์/id)
+  });
 }
 
 if(approvalCfg.enabled){

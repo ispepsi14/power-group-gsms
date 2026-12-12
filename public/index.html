@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.3.1";
+  const APP_VERSION = "6.5.0";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3669,6 +3669,25 @@
               receiptSvgMarkup: WebKit ไม่ย่อ/ขยาย HTML ใน foreignObject ตาม viewBox → เดิมได้เอกสาร 794x1123 แบบ 1:1 ในภาพ 1240x1754 (เล็กมุมซ้ายบน ~62%)
               แก้: viewBox + foreignObject = RECEIPT_IMG_W x RECEIPT_IMG_H แล้ว scale <html> ด้วย CSS transform (origin 0 0, width RECEIPT_DOC_W)
               ไม่แตะ config/main / flushState / Firestore · เทสต์: tests/share-image-fill.guard.js
+     v6.4.0 — ตั้งค่า → กลุ่ม LINE: เลือกสาขาของกลุ่ม + เปิด/ปิดค้นทะเบียน/เบอร์โทรทีละกลุ่ม (2026-12-12) · งาน line-bot-branch-lookup (ส่วนแอพ)
+              กล่องอนุมัติ / "ตั้งสาขา" (ปุ่มใหม่) / เปิดใช้อีกครั้ง = openLineGroupBranchModal: radio 4 ตัว ดอนเมือง/วงเวียนใหญ่/สมุทรสาคร/กลุ่มรวม
+                + checkbox "เปิดค้นหาทะเบียน/เบอร์โทร" (เริ่มไม่ติ๊ก) + กล่องเตือน · ค่าที่เลือกอยู่ที่ view.lineGroupPick
+              แถวกลุ่ม: บรรทัด "สาขา: …" (ไม่มีฟิลด์ = ยังไม่ตั้ง (ใช้ดอนเมือง) · ค่าผิด = ข้อความตายตัว ไม่เอาค่าดิบขึ้นจอ) + "ค้นทะเบียน/เบอร์โทร: เปิด/ปิด" + ป้ายแดง
+              เขียน lineGroups/{id}.update(): อนุมัติ {status,approvedBy,approvedAt,branch,lookupEnabled} · ตั้งสาขา {branch,lookupEnabled}
+                ยกเลิกสิทธิ์/ไม่รับ/เลิกทำเปิดใช้ = ส่ง lookupEnabled:false เสมอ · อนุมัติกลับ การค้นยังปิด · permission-denied = toast ให้ publish rules
+              uiModal: opts.okDisabled (ปุ่ม OK เริ่มกดไม่ได้) + opts.isDirty() (แตะนอกกล่องไม่ปิดเมื่อเปลี่ยนค่าแล้ว)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS · ต้อง publish firestore.rules ชุดใหม่ก่อน · เทสต์: tests/line-bot-branch-lookup.guard.js
+     v6.5.0 — ฟอร์มรับรถเซ็นได้เลยท้ายฟอร์ม + ปุ่ม "ขึ้นบนสุด" (2026-12-12) · งาน intake-signature (6.4.0 ยังไม่ได้ publish — รุ่นนี้พาไปด้วย)
+              การ์ด "6 ลายเซ็น" (#ci-sig-card) หลังการ์ดรูปภาพ: เจ้าหน้าที่รับรถ / ลูกค้า (รับทราบ) · ไม่บังคับ
+                ค่าอยู่ใน view.ci_sigs (+ CI_DRAFT_FIELDS) จนกดรับรถ → createCheckinJob เขียน job.signatures ใน write เดียวกับใบงาน
+                ลบ = undo toast · ลูกค้ายังไม่เซ็น = แถบ .ci-sig-nudge ในแถบรับรถ (ไม่มีกล่องถาม) · ร่างที่มีลายเซ็น = บรรทัด "จากร่างที่ค้างไว้"
+              แป้นเซ็น: openSignaturePadUi(role, label, onSave) ใช้ร่วมกันทั้งฟอร์มและหน้าใบงาน · วาดแล้วแตะนอกแป้นไม่ปิด
+              S-1/S-2: validSignatureDataUrl = SIGNATURE_DATA_URL_RE (PNG เท่านั้น) + SIGNATURE_MAX_CHARS 200,000 ตรวจ 4 จุด
+                (บันทึกที่แป้น · loadCheckinDraft · createCheckinJob · แป้นหน้าใบงาน) · ไม่ใช้ safeImgSrc
+              ปุ่มลอย #to-top "ขึ้นบนสุด": ensureToTopButton() สร้างครั้งเดียวนอก #app (เรียกจาก boot() และท้าย render())
+                โผล่เมื่อ scrollY > innerHeight · ซ่อนเมื่อมี modal / แชทเปิด / พิมพ์บนจอสัมผัส · ไม่มีในบอร์ด/หน้าลูกค้า · ไม่เก็บสถานะ
+              กลุ่ม LINE: ป้าย "สมาชิกเปลี่ยนหลังอนุมัติ" ไม่ตัดกลางคำ (nowrap)
+              ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/intake-signature.guard.js, tests/shot82cdp.js
               -->
 
 
@@ -5453,6 +5472,47 @@
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
   .ci-submit-bar .btn{flex-shrink:0;}
+  /* v6.5.0 intake-signature — การ์ด "6 ลายเซ็น" ในฟอร์มรับรถ (U-A1) */
+  .ci-sig-hint{margin:-4px 0 10px;}
+  .ci-sig-row{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+  .ci-sig-slot{border:1px solid var(--border); border-radius:10px; background:var(--surface); padding:10px; display:flex; flex-direction:column; gap:8px; min-width:0;}
+  .ci-sig-label{display:flex; align-items:center; gap:6px; font-size:13px; font-weight:700; color:var(--text); line-height:1.5;}
+  .ci-sig-label .ok{color:var(--text-2); margin-left:auto; display:inline-flex;}
+  .ci-sig-empty{min-height:88px; width:100%; border:1.5px dashed var(--border); border-radius:8px; background:var(--card-bg); color:var(--text); font:inherit; font-size:15px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;}
+  .ci-sig-empty:hover{border-color:var(--navy);}
+  .ci-sig-empty:disabled{opacity:.5; cursor:not-allowed;}
+  .ci-sig-paper{height:64px; border-radius:8px; background:var(--card-bg); border:1px solid var(--border); display:flex; align-items:center; justify-content:center; padding:4px;}
+  .ci-sig-paper img{max-height:100%; max-width:100%; object-fit:contain;}
+  html[data-mode="dark"] .ci-sig-paper img{filter:invert(1);}
+  .ci-sig-btns{display:flex; gap:6px;}
+  .ci-sig-btns .btn{flex:1 1 0; justify-content:center; min-height:44px; padding-left:8px; padding-right:8px;}
+  .ci-sig-btns .btn:disabled{opacity:.5;}
+  /* ขั้น 5 รอบ 1 — ป้าย "เซ็นใหม่" ห้ามตัดบรรทัด: จอแคบให้กว้างตามป้าย (ลบ แคบกว่า) และถ้ายังไม่พอ ลบ ลงแถวใหม่ */
+  .ci-sig-btns .btn.small{white-space:nowrap; padding-left:8px; padding-right:8px; min-width:44px;}
+  @media (max-width:430px){ .ci-sig-btns{flex-wrap:wrap;} .ci-sig-btns .btn.small{flex:1 1 auto;} }
+  .ci-sig-from-draft{font-size:12px; line-height:1.45; color:var(--text); background:var(--card-bg); border-left:3px solid var(--hazard); border-radius:6px; padding:4px 8px;}
+  /* U-A4 แถบเตือน "ลูกค้ายังไม่ได้เซ็น" แทนที่ทะเบียนใน .ci-sum — ส้มเป็นแถบ ไม่ใช่ตัวหนังสือ */
+  .ci-sum.has-nudge{white-space:normal; overflow:visible; text-overflow:clip;}
+  .ci-sig-nudge{display:flex; align-items:center; gap:6px; width:100%; min-height:44px; padding:4px 10px; text-align:left; cursor:pointer;
+    background:var(--surface); color:var(--text); border:0; border-left:4px solid var(--hazard); border-radius:8px;
+    font:inherit; font-size:13.5px; font-weight:700; line-height:1.35; white-space:normal;}
+  .ci-sig-nudge .ic{color:var(--hazard); width:16px; height:16px; flex-shrink:0;}
+  @media (max-width:430px){ .ci-sig-nudge .ic{display:none;} .ci-sig-nudge{font-size:13px; padding:4px 6px;} .ci-submit-bar{gap:10px;} }
+  /* ขั้น 5 รอบ 1 — "ลูกค้ายังไม่ได้เซ็น" ต้องบรรทัดเดียว (spec U-A4) · จอแคบกว่า 380 ยอมตัดบรรทัดดีกว่าตัดคำทิ้ง */
+  .ci-sig-nudge > span{white-space:nowrap; min-width:0;}
+  @media (max-width:379px){ .ci-sig-nudge > span{white-space:normal;} }
+  /* v6.5.0 intake-signature ส่วน B — ปุ่มลอย "ขึ้นบนสุด" (U-B1..U-B5) · ตำแหน่งแนวตั้งคิดใน placeToTopButton() */
+  .to-top{position:fixed; right:27px; bottom:22px; z-index:44; width:48px; height:48px; border-radius:50%;
+    border:1px solid var(--bg); background:var(--navy); color:var(--bg); cursor:pointer; padding:0;
+    display:flex; align-items:center; justify-content:center; box-shadow:0 4px 14px rgba(20,24,29,.28);
+    opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s, visibility .15s;}
+  .to-top.show{opacity:1; visibility:visible; pointer-events:auto;}
+  .to-top .ic{width:22px; height:22px; margin:0;}
+  @media (max-width:700px){ .to-top{right:19px;} }
+  /* หน้ารับรถจอแคบ: เว้นที่เหนือแถบรับรถให้ปุ่มลอย ไม่ทับปุ่ม "เซ็นใหม่"/"ลบ" ของการ์ด 6 ตอนเลื่อนสุดหน้า */
+  @media (max-width:1100px), (pointer:coarse) and (max-width:1400px){ body.ci-tab-on .ci-submit-bar{margin-top:74px;} }
+  @media (prefers-reduced-motion:reduce){ .to-top{transition:none;} }
+  @media print{ .to-top{display:none !important;} }
   .jc-del{
     background:none; border:none; color:var(--text-2); cursor:pointer; padding:8px;
     border-radius:8px; display:inline-flex; align-items:center; line-height:0; margin-left:auto;
@@ -6224,6 +6284,26 @@
   .lg-btns .btn{min-height:44px; justify-content:center;}
   .lg-badge-pending{background:var(--hazard); color:var(--hazard-dark);}
   .lg-danger-text{color:var(--red-ink) !important;}
+  /* v6.4.0 line-bot-branch-lookup — บรรทัดสาขา / ป้ายเปิดค้น / กล่องเลือกสาขา (U-A1, U-A2) */
+  .lg-branch{font-size:13.5px; font-weight:700; color:var(--text); overflow-wrap:anywhere;}
+  .lg-branch.unset{font-weight:600; color:var(--text-2);}
+  .lg-branch.bad{color:var(--red-ink);}
+  .lg-badge-lookup{background:var(--red-bg); color:var(--red-ink); border:1px solid var(--red-ink); white-space:normal;}
+  .lg-pick-title{font-size:16px; font-weight:700; line-height:1.5; margin-bottom:6px; overflow-wrap:anywhere; word-break:break-word;}
+  .lg-pick-note{font-size:13.5px; color:var(--text-2); margin-bottom:6px;}
+  .lg-pick-q{font-weight:700; margin:10px 0 6px; color:var(--text);}
+  .lg-pick-list{display:flex; flex-direction:column; gap:8px; margin-bottom:10px;}
+  .lg-pick-row{display:flex; align-items:center; gap:12px; min-height:52px; padding:8px 12px; border:1px solid var(--border);
+    border-radius:10px; cursor:pointer; color:var(--text);}
+  .lg-pick-row.on{border:2px solid var(--navy); background:var(--surface); padding:7px 11px;}
+  .lg-pick-row input{width:20px; height:20px; margin:0; flex:0 0 auto; accent-color:var(--navy);}
+  .lg-pick-row span{display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere;}
+  .lg-pick-row small{font-size:12.5px; color:var(--text-2);}
+  .lg-pick-lookup input{accent-color:var(--red);}
+  .lg-pick-lookup.on{border:2px solid var(--red-ink); background:var(--surface); padding:7px 11px;}
+  .lg-pick-warn{margin:8px 0 16px; padding:8px 10px; border-left:4px solid var(--hazard); border-radius:6px; background:var(--surface);
+    color:var(--text); font-size:13px; line-height:1.55;}
+  .lg-pick-warn.on{border-left-color:var(--red); background:var(--red-bg);}
   @media (min-width:701px){
     .lg-row{flex-direction:row; align-items:center;}
     .lg-code{align-self:center;}
@@ -18223,13 +18303,15 @@ function uiModal(opts){
       ${hasInput ? `<input type="text" id="ui-modal-input" class="ui-modal-input" value="${escapeAttr(opts.defaultValue || '')}" placeholder="${escapeAttr(opts.placeholder || '')}">` : ''}
       <div class="ui-modal-btns">
         <button type="button" class="btn secondary" id="ui-modal-cancel">${escapeHtml(opts.cancelLabel || 'ยกเลิก')}</button>
-        <button type="button" class="btn ${opts.danger ? 'danger-solid' : ''}" id="ui-modal-ok">${escapeHtml(opts.okLabel || 'ตกลง')}</button>
+        <button type="button" class="btn ${opts.danger ? 'danger-solid' : ''}" id="ui-modal-ok"${opts.okDisabled ? ' disabled' : ''}>${escapeHtml(opts.okLabel || 'ตกลง')}</button>
       </div>
     </div>`;
   document.body.appendChild(root);
 
   const input = document.getElementById('ui-modal-input');
   const okBtn = document.getElementById('ui-modal-ok');
+  /* v6.4.0 — opts.okDisabled = ปุ่ม OK เริ่มแบบกดไม่ได้ (ผู้เรียกเปิดเองด้วย #ui-modal-ok .disabled = false)
+     opts.isDirty() = true -> แตะนอกกล่องไม่ปิด (กล่องที่มีตัวเลือก เช่น เลือกสาขากลุ่ม LINE) */
   okBtn.onclick = function(){
     const value = input ? input.value : true;
     closeUiModal();
@@ -18246,6 +18328,11 @@ function uiModal(opts){
       flashToast('พิมพ์ไว้แล้ว — กด "' + (opts.okLabel || 'ตกลง') + '" เพื่อเก็บ หรือ "' +
                  (opts.cancelLabel || 'ยกเลิก') + '" ถ้าจะทิ้ง');
       input.focus();
+      return;
+    }
+    if(typeof opts.isDirty === 'function' && opts.isDirty()){
+      flashToast('ยังไม่ได้บันทึก — กด "' + (okBtn.textContent || opts.okLabel || 'ตกลง') + '" หรือ "' +
+                 (opts.cancelLabel || 'ยกเลิก') + '"');
       return;
     }
     closeUiModal();
@@ -19863,6 +19950,8 @@ function resetCheckin(){
   ciFormGen = (ciFormGen || 0) + 1;
   view.ci_tries = 0;
   view.ci_docTone=null;      // v4.3.7 — กลับไปใช้ค่าที่ระบบเสนอ
+  view.ci_sigs = {};          // v6.5.0 intake-signature — ลายเซ็นในฟอร์ม (ล้างพร้อมร่าง)
+  view.ci_sigFromDraft = {};  // ธง "จากร่างที่ค้างไว้" — อยู่ใน view เท่านั้น ไม่ลงร่าง/ใบงาน
   clearCheckinDraft();
 }
 
@@ -19882,7 +19971,10 @@ const CI_DRAFT_FIELDS = [
   'ci_estUnit','ci_estValue',
   // v4.3.7 — โทนที่ช่างเลือกเองต้องติดไปกับร่างด้วย ไม่งั้นบันทึกร่างแล้วเปิดกลับมา
   // suggestedDocTone() จะชนะ แล้วสีที่เลือกไว้เด้งกลับเงียบ ๆ = "เสนอ" กลายเป็น "บังคับ"
-  'ci_docTone'
+  'ci_docTone',
+  // v6.5.0 intake-signature — เจ้าของเลือกเก็บลายเซ็นในร่าง (ล้างเมื่อรับรถสำเร็จ / ล้างฟอร์ม)
+  //   ค่าที่โหลดกลับผ่าน cleanCheckinSigs() ก่อนเข้า view เสมอ (S-2 จุดที่ 2)
+  'ci_sigs'
 ];
 
 /* v3.23.0 — คืนค่าว่าเซฟผ่านจริงไหม
@@ -19911,6 +20003,11 @@ function loadCheckinDraft(){
     if(!raw) return false;
     const d = JSON.parse(raw);
     CI_DRAFT_FIELDS.forEach(f => { if(d[f] !== undefined) view[f] = d[f]; });
+    /* v6.5.0 S-2 จุด 2 — ลายเซ็นจากร่าง (localStorage แก้ได้) ต้องผ่าน validSignatureDataUrl ก่อนเข้า view
+       ค่าที่ไม่ผ่าน = ทิ้งเงียบ ๆ (ถือว่ายังไม่เซ็น) · ช่องที่ได้มาจากร่างติดธง "จากร่างที่ค้างไว้" (U-A5) */
+    view.ci_sigs = cleanCheckinSigs(d.ci_sigs);
+    view.ci_sigFromDraft = {};
+    CHECKIN_SIG_ROLES.forEach(r => { if(view.ci_sigs[r]) view.ci_sigFromDraft[r] = true; });
     /* v6.1.5 queue-on-save C3/C4 — ร่างจากรุ่นก่อนอาจถือเลขคิวที่จองไว้ (หรือพิมพ์เอง แยกไม่ได้)
        ทิ้งเลข "ไม่เรียก releaseQueueNo" (decisions.md: คืนเลขอาจถอยตัวนับไปชนเลขที่เครื่องอื่น
        ถืออยู่ = เลขซ้ำ · ยอมเสียรู ≤ 1 เลขต่อเครื่องในวันอัปเดต) แล้วเขียนร่างที่ไม่มีเลขทับทันที
@@ -19946,7 +20043,8 @@ function hasCheckinDraft(){
     || (view.ci_newCustomerPhone||'').trim()
     || (view.ci_checked||[]).length
     || (view.ci_customComplaints||[]).length
-    || (view.ci_photos||[]).length);
+    || (view.ci_photos||[]).length
+    || checkinSigCount() > 0);   // v6.5.0 — ฟอร์มที่มีแค่ลายเซ็นก็ต้องถามก่อนออก (U-A5)
 }
 
 /* v4.3.4 Q1 เคยถือเลขคิวไว้ตอนล้างฟอร์ม (เลขจองตอนเปิดหน้า) · v6.1.5 queue-on-save:
@@ -20843,7 +20941,8 @@ function createCheckinJob(queueNo, manual, opts){
     bay: '', bayAt: '', heldFrom: '', heldAt: '',
     note: '', notes: [],
     priceEstimate: 0, discountType: 'amount', discountValue: 0,
-    signatures: {},
+    // v6.5.0 intake-signature A-4 / S-2 จุด 3 — ลายเซ็นจากฟอร์มเข้าใบงานใน write เดียวกัน (ตรวจซ้ำก่อนเขียน)
+    signatures: checkinSignaturesForJob(),
     createdAt: nowIso(),
     // v4.3.7 — โทนเอกสารติดไปกับใบงาน ไม่คิดสดตอนพิมพ์ (ดูคอมเมนต์ที่ DOC_TONES)
     docTone: effectiveCheckinDocTone(),
@@ -23980,6 +24079,123 @@ function render(){
   // The QR canvas has to be drawn into the DOM after innerHTML is replaced.
   if(view.tab === 'shop' && canManageCatalog()) drawBoardQr();
   hideSplash();                      // v4.2.1 — มีของจริงบนจอแล้ว
+  try{ ensureToTopButton(); }catch(e){}   // v6.5.0 — ปุ่มขึ้นบนสุด: สร้างถ้ายังไม่มี + จัดตำแหน่งใหม่หลังวาด
+}
+
+/* v6.5.0 intake-signature ส่วน B — ปุ่มลอย "ขึ้นบนสุด"
+   ต่อท้าย body ครั้งเดียว (อยู่นอก #app ที่ render() เขียนทับ) · เรียกจาก boot() และท้าย render() ทุกครั้ง
+   ไม่สร้างในจอบอร์ด / หน้าลูกค้า (เจ้าของเลือก) · ไม่เก็บสถานะใด ๆ (ไม่แตะ localStorage / state / flushState) */
+let toTopRO = null, toTopRaf = 0, toTopFocusPending = false;
+function ensureToTopButton(){
+  if(isBoardMode() || isReceptionMode() || isFeedbackMode() || isHomeMode()) return null;
+  if(typeof document === 'undefined' || !document.body || typeof window === 'undefined') return null;
+  let b = document.getElementById('to-top');
+  if(!b){
+    b = document.createElement('button');
+    b.type = 'button'; b.id = 'to-top'; b.className = 'to-top no-print'; b.innerHTML = icon('upload', 22);
+    b.setAttribute('aria-label', 'ขึ้นบนสุด');
+    b.setAttribute('title', 'ขึ้นบนสุด');
+    b.onclick = onToTopClick;
+    document.body.appendChild(b);
+    if(window.addEventListener){
+      window.addEventListener('scroll', scheduleToTopSync, { passive:true });
+      window.addEventListener('resize', scheduleToTopSync, { passive:true });
+      document.addEventListener('focusin', scheduleToTopSync);
+      document.addEventListener('focusout', scheduleToTopSync);
+    }
+    // modal (#ui-modal-root) / แผงแชทต่อท้าย body — เห็นแล้วซ่อนทันทีโดยไม่ต้องรอเลื่อน
+    try{ if(typeof MutationObserver === 'function') new MutationObserver(scheduleToTopSync).observe(document.body, { childList:true }); }catch(e){}
+    try{ if(typeof ResizeObserver === 'function') toTopRO = new ResizeObserver(scheduleToTopSync); }catch(e){}
+  }
+  // แถบรับรถถูกวาดใหม่ทุก render และสูงขึ้นเมื่อมีกล่องเตือน/ช่องใส่เลขเอง
+  if(toTopRO){
+    try{ toTopRO.disconnect(); const bar = document.querySelector('.ci-submit-bar'); if(bar) toTopRO.observe(bar); }catch(e){}
+  }
+  syncToTopButton();
+  return b;
+}
+function scheduleToTopSync(){
+  if(toTopRaf) return;
+  if(typeof requestAnimationFrame !== 'function'){ syncToTopButton(); return; }
+  toTopRaf = requestAnimationFrame(() => { toTopRaf = 0; syncToTopButton(); });
+}
+function toTopTyping(){
+  try{
+    const a = document.activeElement;
+    if(!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '')) return false;
+    return !!(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+  }catch(e){ return false; }
+}
+function syncToTopButton(){
+  const b = document.getElementById('to-top');
+  if(!b) return;
+  const y = window.scrollY || window.pageYOffset || 0;
+  const chatOpen = !!document.querySelector('.chat-fab.open');
+  let show = y > window.innerHeight && !document.getElementById('ui-modal-root') && !chatOpen && !toTopTyping();
+  if(show){
+    // ขั้น 5 รอบ 1 — ห้ามลอยทับปุ่ม/ช่องกรอกตอนเลื่อนผ่าน: ขยับขึ้นหาที่ว่างได้ไม่เกิน 120px ไม่มีที่ว่าง = ซ่อนชั่วคราว
+    placeToTopButton(b);
+    if(toTopCoversControl(b)){
+      const base = parseInt(b.style.bottom, 10) || 22;
+      let free = false;
+      for(let up = 8; up <= 120 && !free; up += 8){ b.style.bottom = (base + up) + 'px'; free = !toTopCoversControl(b); }
+      if(!free){ b.style.bottom = base + 'px'; show = false; }
+    }
+  }
+  b.classList.toggle('show', show);
+  // U-B4 — ถึงบนสุดแล้ว ย้าย focus ไปหัวหน้า ไม่ให้ค้างที่ปุ่มที่หายไป
+  if(toTopFocusPending && y <= 0){
+    toTopFocusPending = false;
+    try{
+      const t = document.querySelector('#app .ph-title') || document.querySelector('#app .ph-back');
+      if(t){ if(!t.hasAttribute('tabindex') && t.tagName !== 'BUTTON') t.setAttribute('tabindex', '-1'); t.focus({ preventScroll:true }); }
+    }catch(e){}
+  }
+}
+// U-B3 — ซ้อนเหนือของลอยที่มองเห็นและอยู่แนวเดียวกัน (แชท / ปุ่ม + / แถบรับรถ / แถบล่าง) เว้น 12px · ไม่มี = ล่าง 22px
+function placeToTopButton(b){
+  const W = window.innerWidth, H = window.innerHeight;
+  const right = W <= 700 ? 19 : 27, size = 48;
+  const colL = W - right - size, colR = W - right;
+  let top = H - 22;
+  document.querySelectorAll('.chat-fab, .fab, .ci-submit-bar, .bottom-nav').forEach(el => {
+    const cs = getComputedStyle(el);
+    if(cs.display === 'none' || cs.visibility === 'hidden') return;
+    const r = el.getBoundingClientRect();
+    if(!r.width || !r.height) return;
+    if(r.right <= colL || r.left >= colR) return;   // ไม่อยู่แนวเดียวกับปุ่ม
+    if(r.bottom < H - 260 || r.top >= H) return;     // ไม่ใช่ของลอยท้ายจอ
+    top = Math.min(top, r.top - 12);
+  });
+  b.style.bottom = Math.max(8, Math.round(H - top)) + 'px';
+}
+/* ขั้น 5 รอบ 1 — ปุ่มลอยอยู่กลางเนื้อหาที่จอแคบ ตอนเลื่อนผ่านจะทับปุ่ม "ลบ" / ช่องกรอกได้
+   → ถ้าใต้วงกลมมีของกดได้ใน #app ให้ซ่อนชั่วคราว (เลื่อนพ้นแล้วโผล่เอง) · ตรวจ 13 จุด (ในวงกลม + มุมกรอบ) ไม่วนทุก element */
+const TO_TOP_CTRL = 'button, a[href], input, select, textarea, [role="button"], [contenteditable="true"]';
+function toTopCoversControl(b){
+  if(typeof document.elementsFromPoint !== 'function') return false;
+  const app = document.getElementById('app');
+  if(!app) return false;
+  const r = b.getBoundingClientRect();
+  if(!r.width || !r.height) return false;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, d = r.width / 2 - 2, q = d * 0.7;
+  const k = r.width / 2 - 1;   // มุมกรอบด้วย: ปุ่มเล็กอย่าง + / − โผล่ตรงมุมได้
+  const pts = [[0,0],[d,0],[-d,0],[0,d],[0,-d],[q,q],[q,-q],[-q,q],[-q,-q],[k,k],[k,-k],[-k,k],[-k,-k]];
+  for(const [dx, dy] of pts){
+    const els = document.elementsFromPoint(cx + dx, cy + dy);
+    for(const el of els){
+      if(el === b || b.contains(el)) continue;
+      const c = el.closest && el.closest(TO_TOP_CTRL);
+      if(c && app.contains(c)) return true;
+    }
+  }
+  return false;
+}
+function onToTopClick(){
+  const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  toTopFocusPending = true;
+  try{ window.scrollTo({ top:0, behavior: reduce ? 'auto' : 'smooth' }); }catch(e){ window.scrollTo(0, 0); }
+  scheduleToTopSync();
 }
 
 /* ---------------- แถบคิว (เขียนใหม่ทั้งแถบ v3.27.0) ----------------
@@ -24650,6 +24866,8 @@ function renderCheckin(){
   });
   html += `</div></div>`;
 
+  html += renderCheckinSignatureCard();
+
   /* No parts picker here at all. The shop's flow is: check in → print → hand to the
      mechanic → quote. Parts are chosen on the job detail page once the car has actually
      been looked at, so offering them at check-in only slowed the counter down. */
@@ -24667,13 +24885,17 @@ function renderCheckin(){
   const alertHtml = busy ? ''
     : held ? (queueHeldSameForm(held) ? renderCheckinHeldAlert(held.n) : '')
     : fail ? renderCheckinIssueAlert(fail, slow) : '';
+  // v6.5.0 U-A4 — ลำดับ: กำลังออกเลข > ยังกรอกไม่ครบ > ลูกค้ายังไม่ได้เซ็น > ทะเบียน (ไม่เปลี่ยนสี/สถานะปุ่ม)
+  const sigNudge = !busy && ready && !checkinSigValue('customerAck');
   html += `<div class="ci-submit-bar${alertHtml ? ' has-alert' : ''} no-print">
     ${alertHtml}
-    <div class="ci-sum${busy ? ' is-wait' : ''}">${busy
+    <div class="ci-sum${busy ? ' is-wait' : ''}${sigNudge ? ' has-nudge' : ''}">${busy
       ? `<span class="ci-sum-wait">อย่าปิดหน้านี้ — กำลังบันทึก</span>`
-      : ready
-        ? escapeHtml((view.ci_plateQuery||'').trim())
-        : `<span class="ci-missing">${icon('minus',13)} ยังกรอกไม่ครบ: ${escapeHtml(errs.map(e=>e.msg).join(' · '))}</span>`}</div>
+      : !ready
+        ? `<span class="ci-missing">${icon('minus',13)} ยังกรอกไม่ครบ: ${escapeHtml(errs.map(e=>e.msg).join(' · '))}</span>`
+      : sigNudge
+        ? `<button type="button" class="ci-sig-nudge" onclick="focusCheckinSigCard()">${icon('edit',16)}<span>ลูกค้ายังไม่ได้เซ็น</span></button>`
+        : escapeHtml((view.ci_plateQuery||'').trim())}</div>
     ${busy
       ? `<button class="btn big is-busy ci-submit-btn" disabled aria-busy="true">${icon('clock',18)} กำลังออกเลขคิว...</button>`
       : held
@@ -25112,6 +25334,13 @@ function pvSignBoxHtml(job, role, label, opts){
    พนักงานเขียน signatures.* ได้ตามกฎ Firestore ถ้าใส่ src ตรง ๆ ค่าอย่าง 'x" onerror=…' = XSS
    ในเครื่องแอดมิน และ URL https จะ taint canvas ของภาพใบรับรถ · ค่าไม่ผ่าน = ถือว่ายังไม่เซ็น */
 const SIGNATURE_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+/* v6.5.0 intake-signature S-1/S-2 — ตัวตรวจตัวเดียว: PNG data URL เท่านั้น + เพดาน 200,000 ตัวอักษรต่อช่อง
+   (เอกสารใบงานเกิน 1 MiB = batch ของ flushState ล้มทั้งก้อน) · ใช้ 4 จุด: บันทึกที่แป้น (ฟอร์ม + หน้าใบงาน),
+   loadCheckinDraft, createCheckinJob · ห้ามใช้ safeImgSrc แทน (ตัวนั้นรับ jpeg/webp/URL ของ Storage) */
+const SIGNATURE_MAX_CHARS = 200000;
+function validSignatureDataUrl(v){
+  return (typeof v === 'string' && v.length <= SIGNATURE_MAX_CHARS && SIGNATURE_DATA_URL_RE.test(v)) ? v : '';
+}
 function signatureSrc(job, role){
   const v = job && job.signatures && job.signatures[role];
   return typeof v === 'string' && SIGNATURE_DATA_URL_RE.test(v) ? v : '';
@@ -25149,9 +25378,25 @@ function cropSignatureCanvas(canvas){
   return out.toDataURL('image/png');
 }
 
+/* v6.5.0 — แป้นเดิมของหน้าใบงาน: ตัว "วาด" อยู่ใน openSignaturePadUi ส่วน "บันทึกลงใบงาน" อยู่ที่ callback นี้ */
 function openSignaturePad(jobId, role, label){
   const job = getJob(jobId);
   if(!job) return;
+  openSignaturePadUi(role, label, dataUrl => {
+    const job = getJob(jobId);   // v4.10.1 R3 — อ่านใหม่ตอนกดบันทึก ไม่ใช้วัตถุตอนเปิดกล่อง
+    if(!job){ flashToast('ไม่พบรายการรถคันนี้แล้ว — ลายเซ็นไม่ถูกบันทึก'); return; }
+    job.signatures = job.signatures || {};
+    job.signatures[role] = dataUrl;
+    saveState(true);
+    flashToast('บันทึกลายเซ็นแล้ว');
+    render();
+  });
+}
+
+/* แป้นเซ็น (modal) — onSave(dataUrl) ถูกเรียกเฉพาะค่าที่ผ่าน validSignatureDataUrl แล้วเท่านั้น
+   ไม่ผ่าน = toast แล้วแป้นยังเปิดอยู่พร้อมเส้นเดิม ให้กด "ล้าง" แล้วเซ็นใหม่ (ค่าเดิมในช่องไม่เปลี่ยน)
+   วาดแล้วแตะนอกแป้น = ไม่ปิด (กฎ v4.6.1 ห้ามปิดกล่องที่มีของค้าง) ต้องกด "ยกเลิก" */
+function openSignaturePadUi(role, label, onSave){
   closeUiModal();
   const root = document.createElement('div');
   root.id = 'ui-modal-root';
@@ -25212,16 +25457,117 @@ function openSignaturePad(jobId, role, label){
   document.getElementById('sig-save-btn').onclick = () => {
     if(!hasDrawn){ flashToast('ยังไม่ได้เซ็นชื่อ'); return; }
     const dataUrl = cropSignatureCanvas(canvas);
+    if(!validSignatureDataUrl(dataUrl)){
+      flashToast((typeof dataUrl === 'string' && dataUrl.length > SIGNATURE_MAX_CHARS)
+        ? 'ลายเซ็นใหญ่เกินไป กรุณาเซ็นใหม่' : 'ลายเซ็นไม่ถูกต้อง กรุณาเซ็นใหม่');
+      return;
+    }
     closeUiModal();
-    const job = getJob(jobId);   // v4.10.1 R3 — อ่านใหม่ตอนกดบันทึก ไม่ใช้วัตถุตอนเปิดกล่อง
-    if(!job){ flashToast('ไม่พบรายการรถคันนี้แล้ว — ลายเซ็นไม่ถูกบันทึก'); return; }
-    job.signatures = job.signatures || {};
-    job.signatures[role] = dataUrl;
-    saveState(true);
-    flashToast('บันทึกลายเซ็นแล้ว');
-    render();
+    onSave(dataUrl);
   };
-  root.onclick = (e) => { if(e.target === root) closeUiModal(); };
+  root.onclick = (e) => { if(e.target === root && !hasDrawn) closeUiModal(); };
+}
+
+/* ---- v6.5.0 intake-signature — ลายเซ็นในฟอร์มรับรถ (การ์ด 6) ----
+   ค่าอยู่ใน view.ci_sigs จนกดรับรถ (ห้ามสร้างใบงานชั่วคราว — กฎ A9/A10 ที่ createCheckinJob)
+   ทุกที่ที่อ่านค่าไปแสดงหรือเขียน ผ่าน validSignatureDataUrl เสมอ */
+const CHECKIN_SIG_ROLES = ['staffReceive', 'customerAck'];
+const CHECKIN_SIG_LABELS = { staffReceive: 'เจ้าหน้าที่รับรถ', customerAck: 'ลูกค้า (รับทราบ)' };
+function cleanCheckinSigs(src){
+  const out = {};
+  if(src && typeof src === 'object'){
+    CHECKIN_SIG_ROLES.forEach(r => { const v = validSignatureDataUrl(src[r]); if(v) out[r] = v; });
+  }
+  return out;
+}
+function checkinSigValue(role){
+  return validSignatureDataUrl(view.ci_sigs && view.ci_sigs[role]);
+}
+function checkinSigCount(){
+  return CHECKIN_SIG_ROLES.filter(r => checkinSigValue(r)).length;
+}
+// S-2 จุด 3 — ใบงานได้เฉพาะคีย์ที่ผ่าน (ไม่ผ่าน = ไม่มีคีย์ = ยังไม่เซ็น)
+function checkinSignaturesForJob(){
+  return cleanCheckinSigs(view.ci_sigs);
+}
+// วาดฟอร์มใหม่โดยจอไม่กระโดด (U-A2)
+function renderCheckinKeepScroll(){
+  const y = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : 0;
+  render();
+  try{ if(y && typeof window.scrollTo === 'function') window.scrollTo(0, y); }catch(e){}
+}
+function openCheckinSignaturePad(role){
+  if(ciIssuing || CHECKIN_SIG_ROLES.indexOf(role) < 0) return;
+  const gen = ciFormGen;
+  openSignaturePadUi(role, CHECKIN_SIG_LABELS[role], dataUrl => {
+    if(gen !== ciFormGen || ciIssuing) return;   // ฟอร์มถูกล้าง/ส่งไปแล้วระหว่างเปิดแป้น
+    view.ci_sigs = cleanCheckinSigs(view.ci_sigs);
+    view.ci_sigs[role] = dataUrl;
+    if(view.ci_sigFromDraft) delete view.ci_sigFromDraft[role];
+    saveCheckinDraft();
+    flashToast('เซ็นแล้ว — บันทึกจริงตอนกดรับรถ');
+    renderCheckinKeepScroll();
+  });
+}
+// U-A3 — ลบทันที + undo toast (ลายเซ็นยังไม่ได้บันทึกจริง ไม่ต้องกล่องยืนยัน)
+function removeCheckinSignature(role){
+  if(ciIssuing || CHECKIN_SIG_ROLES.indexOf(role) < 0) return;
+  const prev = checkinSigValue(role);
+  const prevDraft = !!(view.ci_sigFromDraft && view.ci_sigFromDraft[role]);
+  const gen = ciFormGen;
+  view.ci_sigs = cleanCheckinSigs(view.ci_sigs);
+  delete view.ci_sigs[role];
+  if(view.ci_sigFromDraft) delete view.ci_sigFromDraft[role];
+  saveCheckinDraft();
+  renderCheckinKeepScroll();
+  if(!prev) return;
+  showUndoToast(role === 'customerAck' ? 'ลบลายเซ็นลูกค้าแล้ว' : 'ลบลายเซ็นเจ้าหน้าที่แล้ว', () => {
+    if(gen !== ciFormGen || ciIssuing) return;
+    view.ci_sigs = cleanCheckinSigs(view.ci_sigs);
+    view.ci_sigs[role] = prev;
+    if(prevDraft){ view.ci_sigFromDraft = view.ci_sigFromDraft || {}; view.ci_sigFromDraft[role] = true; }
+    saveCheckinDraft();
+    if(view.tab === 'checkin') renderCheckinKeepScroll();
+  });
+}
+// U-A4 — แตะแถบเตือน: เลื่อนไปการ์ด 6 แล้ว focus ปุ่มของช่องลูกค้า · ไม่เปิดแป้นเอง
+function focusCheckinSigCard(){
+  try{
+    const card = document.getElementById('ci-sig-card');
+    if(!card) return;
+    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if(card.scrollIntoView) card.scrollIntoView({ block:'center', behavior: reduce ? 'auto' : 'smooth' });
+    const btn = card.querySelector ? card.querySelector('[data-sig-role="customerAck"]') : null;
+    if(btn && btn.focus) btn.focus({ preventScroll:true });
+  }catch(e){}
+}
+function renderCheckinSignatureCard(){
+  const dis = ciIssuing ? ' disabled' : '';
+  const slot = role => {
+    const label = CHECKIN_SIG_LABELS[role];
+    const sig = checkinSigValue(role);
+    if(!sig){
+      return `<div class="ci-sig-slot">
+        <div class="ci-sig-label">${escapeHtml(label)}</div>
+        <button type="button" class="ci-sig-empty" data-sig-role="${role}" onclick="openCheckinSignaturePad(${escapeAttr(JSON.stringify(role))})"${dis}>${icon('edit',16)} เซ็นชื่อ</button>
+      </div>`;
+    }
+    const fromDraft = !!(view.ci_sigFromDraft && view.ci_sigFromDraft[role]);
+    return `<div class="ci-sig-slot">
+        <div class="ci-sig-label">${escapeHtml(label)}<span class="ok" title="เซ็นแล้ว">${icon('checkCircle',16)}</span></div>
+        <div class="ci-sig-paper"><img src="${escapeAttr(safeImgSrc(sig))}" alt="${escapeAttr('ลายเซ็น ' + label)}"></div>
+        ${fromDraft ? `<div class="ci-sig-from-draft">จากร่างที่ค้างไว้ — ตรวจว่าเป็นคนเดียวกัน</div>` : ''}
+        <div class="ci-sig-btns">
+          <button type="button" class="btn secondary small" data-sig-role="${role}" onclick="openCheckinSignaturePad(${escapeAttr(JSON.stringify(role))})"${dis}>เซ็นใหม่</button>
+          <button type="button" class="btn secondary small" onclick="removeCheckinSignature(${escapeAttr(JSON.stringify(role))})"${dis}>ลบ</button>
+        </div>
+      </div>`;
+  };
+  return `<div class="card no-print" id="ci-sig-card">
+    <h3><span class="ci-step">6</span>${icon('edit',15)} ลายเซ็น</h3>
+    <div class="muted ci-sig-hint">ไม่บังคับ · ให้ลูกค้าเซ็นหลังกรอกข้อมูลครบแล้ว</div>
+    <div class="ci-sig-row">${slot('staffReceive')}${slot('customerAck')}</div>
+  </div>`;
 }
 
 function clearSignature(jobId, role, e){
@@ -33809,9 +34155,9 @@ function renderLineGroupsTab(){
     <ol class="lg-steps">
       <li>เชิญ Bot เข้ากลุ่มไลน์ของร้าน</li>
       <li>Bot จะส่งรหัส 4 ตัวในกลุ่ม</li>
-      <li>กด "พิมพ์รหัสเพื่ออนุมัติ" แล้วใส่รหัสที่เห็นในกลุ่มไลน์</li>
+      <li>กด "พิมพ์รหัสเพื่ออนุมัติ" ใส่รหัส แล้วเลือกสาขาของกลุ่ม</li>
     </ol>
-    <p class="muted">ทุกคนในกลุ่มที่อนุมัติ จะดูชื่อ เบอร์ ทะเบียน และราคาของทุกคิวได้ อนุมัติเฉพาะกลุ่มที่มีแต่คนของร้าน</p>
+    <p class="muted">ทุกคนในกลุ่มที่อนุมัติ จะดูชื่อ เบอร์ ทะเบียน และราคาของทุกคิวได้ (ทุกสาขา ด้วย !ด4 !ว4 !ส4) อนุมัติเฉพาะกลุ่มที่มีแต่คนของร้าน</p>
     <div class="lg-top-btns">
       ${pending.length ? `<button type="button" class="btn" data-lg-act="approve-code" ${(offline || busy) ? 'disabled' : ''}>${icon('check', 15)} พิมพ์รหัสเพื่ออนุมัติ</button>` : ''}
       <button type="button" class="btn secondary" data-lg-act="reload">${icon('history', 15)} โหลดรายชื่อใหม่</button>
@@ -33863,19 +34209,25 @@ function renderLineGroupsTab(){
       const changed = lineGroupMembersChanged(g);
       const ct = changed ? lineGroupTime(g.memberChangedAt) : '';
       const cnt = (typeof g.memberCount === 'number' && isFinite(g.memberCount) && g.memberCount >= 0) ? Math.floor(g.memberCount) : null;
+      const lookupOn = g.lookupEnabled === true;   // ไม่ใช่ true (literal) = ปิด
       html += `<div class="card lg-row">
         <div class="lg-info">
           <span class="badge st-approved">ใช้งานได้</span>
-          ${changed ? `<span class="badge lg-badge-pending" style="white-space:normal;">สมาชิกเปลี่ยนหลังอนุมัติ</span>` : ''}
+          ${lookupOn ? `<span class="badge lg-badge-lookup">เปิดค้นทะเบียน/เบอร์</span>` : ''}
+          ${changed ? `<span class="badge lg-badge-pending" style="white-space:nowrap;">สมาชิกเปลี่ยนหลังอนุมัติ</span>` : ''}
           <div class="lg-name">${escapeHtml(lineGroupName(g))}</div>
           ${labelLine(g)}
+          ${lineGroupBranchLine(g)}
+          <div class="lg-sub">ค้นทะเบียน/เบอร์โทร: ${lookupOn ? 'เปิด' : 'ปิด'}</div>
           ${changed ? `<div class="lg-sub">สมาชิกเปลี่ยนเมื่อ ${escapeHtml(ct)}${cnt !== null ? ' · ตอนนี้ ' + escapeHtml(String(cnt)) + ' คน' : ''}</div>
           <div class="lg-sub">ตรวจว่าทุกคนในกลุ่มเป็นคนของร้าน ถ้ามีคนนอก กด "ยกเลิกสิทธิ์"</div>` : ''}
+          ${changed && lookupOn ? `<div class="lg-sub lg-danger-text">กลุ่มนี้เปิดค้นทะเบียน/เบอร์อยู่ ตรวจสมาชิกก่อน หรือปิดการค้นที่ "ตั้งสาขา"</div>` : ''}
           ${ap ? `<div class="lg-sub">อนุมัติ ${escapeHtml(ap)} โดย ${escapeHtml(userName(g.approvedBy))}</div>` : ''}
           ${timeLine('ใช้ล่าสุด', g.lastSeenAt)}
         </div>
         <div class="lg-btns">
           ${changed ? btn(g, 'ack-members', '', 'ตรวจแล้ว ทุกคนเป็นคนของร้าน') : ''}
+          ${btn(g, 'branch', 'secondary', 'ตั้งสาขา', 'pin')}
           ${btn(g, 'label', 'secondary', 'ตั้งชื่อเรียก')}
           ${btn(g, 'revoke', 'secondary lg-danger-text', 'ยกเลิกสิทธิ์')}
         </div>
@@ -33892,6 +34244,7 @@ function renderLineGroupsTab(){
             <span class="badge st-rejected">ยกเลิกสิทธิ์แล้ว</span>
             <div class="lg-name">${escapeHtml(lineGroupName(g))}</div>
             ${labelLine(g)}
+            ${lineGroupHasBranch(g) ? lineGroupBranchLine(g) : ''}
           </div>
           <div class="lg-btns">${btn(g, 'reenable', 'secondary', 'เปิดใช้อีกครั้ง')}</div>
         </div>`;
@@ -33912,17 +34265,132 @@ function updateLineGroup(id, act, patch, onDone){
       view.lineGroupBusy = null;
       const g = lineGroupById(id);
       if(g){
-        Object.keys(patch).forEach(k => { g[k] = patch[k]; });
+        // FieldValue.delete() (เลิกทำ "ตั้งสาขา" ของกลุ่มเดิมที่ไม่มีฟิลด์) = ลบคีย์ในสำเนาบนจอ ไม่เก็บ sentinel
+        Object.keys(patch).forEach(k => {
+          const v = patch[k];
+          if(v && typeof v === 'object' && typeof v.isEqual === 'function') delete g[k]; else g[k] = v;
+        });
       }
       render();
       if(onDone) onDone();
     })
     .catch(err => {
       view.lineGroupBusy = null;
-      console.warn('[lineGroups update]', (err && err.code) || err);
-      flashToast('บันทึกไม่สำเร็จ ลองอีกครั้ง');
+      const code = String((err && err.code) || '');
+      console.warn('[lineGroups update]', code || err);
+      flashToast(code === 'permission-denied'
+        ? 'บันทึกไม่ได้ ต้อง publish firestore.rules ชุดใหม่ใน Firebase Console ก่อน'
+        : 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
       render();
     });
+}
+/* v6.4.0 line-bot-branch-lookup — สาขาของกลุ่ม LINE (branch) + เปิดค้นทะเบียน/เบอร์ (lookupEnabled)
+   เขียนผ่าน updateLineGroup (.update() ตรง) เท่านั้น · lineGroups ไม่อยู่ใน SYNC_COLLECTIONS ไม่แตะ flushState / config/main
+   lookupEnabled:true ได้เฉพาะ patch ที่ status ผลลัพธ์เป็น approved · ทุกทางที่ออกจาก approved ส่ง lookupEnabled:false (S4) */
+const LINE_GROUP_BRANCHES = [
+  { id: 'donmueang',   name: 'ดอนเมือง',        hint: 'พิมพ์ !4 = คิว 4 ดอนเมือง' },
+  { id: 'wongwianyai', name: 'วงเวียนใหญ่',     hint: 'พิมพ์ !4 = คิว 4 วงเวียนใหญ่' },
+  { id: 'samutsakhon', name: 'สมุทรสาคร',       hint: 'พิมพ์ !4 = คิว 4 สมุทรสาคร' },
+  { id: 'all',         name: 'กลุ่มรวมทุกสาขา', hint: 'ต้องพิมพ์ตัวย่อ !ด4 !ว4 !ส4' }
+];
+function lineGroupBranchInfo(id){ return LINE_GROUP_BRANCHES.find(b => b.id === id) || null; }
+function lineGroupHasBranch(g){ return !!g && g.branch !== undefined && g.branch !== null; }
+// ข้อความตายตัวจากตาราง U-A1 · ห้ามเอาค่า branch ดิบขึ้นจอ (A7)
+function lineGroupBranchLine(g){
+  if(!lineGroupHasBranch(g)) return `<div class="lg-branch unset">สาขา: ยังไม่ตั้ง (ใช้ดอนเมือง)</div>`;
+  const b = lineGroupBranchInfo(g.branch);
+  if(!b) return `<div class="lg-branch bad">${escapeHtml('สาขา: ค่าไม่ถูกต้อง Bot ไม่ตอบกลุ่มนี้ กด "ตั้งสาขา"')}</div>`;
+  return `<div class="lg-branch">${escapeHtml(b.id === 'all' ? 'สาขา: กลุ่มรวมทุกสาขา (พิมพ์ !ด4 !ว4 !ส4)' : 'สาขา: ' + b.name)}</div>`;
+}
+function lineGroupBranchToastName(id){
+  const b = lineGroupBranchInfo(id);
+  return !b ? '' : (b.id === 'all' ? 'กลุ่มรวม' : 'สาขา' + b.name);
+}
+let lineGroupPickReady = '';    // ชื่อปุ่มขวาเมื่อเลือกสาขาแล้ว
+let lineGroupPickDirty = false; // ผู้ใช้เปลี่ยนค่าในกล่องแล้ว -> แตะนอกกล่องไม่ปิด
+function lineGroupPickChange(){
+  const root = typeof document !== 'undefined' ? document.getElementById('ui-modal-root') : null;
+  if(!root) return;
+  const r = root.querySelector('input[name="lg-pick-branch"]:checked');
+  const c = root.querySelector('#lg-pick-lookup');
+  const branch = r && lineGroupBranchInfo(r.value) ? r.value : null;
+  const lookup = !!(c && c.checked);
+  view.lineGroupPick = { branch, lookup };
+  lineGroupPickDirty = true;
+  root.querySelectorAll('.lg-pick-list .lg-pick-row').forEach(el => {
+    const inp = el.querySelector('input');
+    el.classList.toggle('on', !!(inp && inp.checked));
+  });
+  const lr = root.querySelector('.lg-pick-lookup'); if(lr) lr.classList.toggle('on', lookup);
+  const w = root.querySelector('.lg-pick-warn'); if(w) w.classList.toggle('on', lookup);
+  const ok = root.querySelector('#ui-modal-ok');
+  if(ok){ ok.disabled = !branch; ok.textContent = branch ? lineGroupPickReady : 'เลือกสาขาก่อน'; }
+}
+// mode: 'approve' (อนุมัติ · act = approve|reenable ของกลุ่มที่ไม่เคยอนุมัติ) / 'branch' (ตั้งสาขา) / 'reenable' (เปิดใช้อีกครั้ง)
+function openLineGroupBranchModal(g, mode, act){
+  const name = lineGroupName(g);
+  const cur = lineGroupHasBranch(g) && lineGroupBranchInfo(g.branch) ? g.branch : null;
+  const pre = mode === 'approve' ? null : cur;           // อนุมัติ = ไม่มีค่าเลือกไว้ก่อน · ค่าไม่ถูกต้อง = ไม่เลือก
+  const lookup0 = mode === 'branch' ? g.lookupEnabled === true : false;   // อนุมัติ/เปิดใช้อีกครั้ง = ไม่ติ๊กเสมอ (S5)
+  view.lineGroupPick = { branch: pre, lookup: lookup0 };
+  lineGroupPickDirty = false;
+  const title = mode === 'branch' ? `ตั้งสาขา "${name}"`
+    : mode === 'reenable' ? `เปิดใช้กลุ่ม "${name}" อีกครั้ง`
+    : `อนุมัติกลุ่ม "${name}" รหัส ${String(g.code || '')}`;
+  const okReady = mode === 'branch' ? 'บันทึก' : (mode === 'reenable' ? 'เปิดใช้' : 'อนุมัติกลุ่มนี้');
+  const cancel = mode === 'approve' ? 'ยังไม่อนุมัติ' : 'ย้อนกลับ';
+  const note = mode === 'approve' ? 'ดูให้แน่ใจว่ารหัสตรงกับที่ Bot ส่งในกลุ่มไลน์' : '';
+  const nowLine = (mode === 'branch' && !lineGroupHasBranch(g)) ? 'ตอนนี้: ยังไม่ตั้ง Bot ใช้ดอนเมือง' : '';
+  const warn = 'ทุกคนในกลุ่มจะเห็นข้อมูลลูกค้าเต็ม (ชื่อ เบอร์ ราคา รูปใบงาน) แค่พิมพ์ทะเบียนหรือเบอร์ เปิดเฉพาะกลุ่มที่มีแต่คนของร้าน';
+  lineGroupPickReady = okReady;
+  const rows = LINE_GROUP_BRANCHES.map(b => `<label class="lg-pick-row${pre === b.id ? ' on' : ''}">
+      <input type="radio" name="lg-pick-branch" value="${escapeAttr(b.id)}"${pre === b.id ? ' checked' : ''} onchange="lineGroupPickChange()">
+      <span><b>${escapeHtml(b.name)}</b><small>${escapeHtml(b.hint)}</small></span></label>`).join('');
+  const bodyHtml = `<div class="lg-pick">
+    <div class="lg-pick-title">${escapeHtml(title)}</div>
+    ${note ? `<div class="lg-pick-note">${escapeHtml(note)}</div>` : ''}
+    <div class="lg-pick-q">กลุ่มนี้ของสาขาไหน</div>
+    ${nowLine ? `<div class="lg-pick-note">${escapeHtml(nowLine)}</div>` : ''}
+    <div class="lg-pick-list" role="radiogroup" aria-label="สาขาของกลุ่ม">${rows}</div>
+    <label class="lg-pick-row lg-pick-lookup${lookup0 ? ' on' : ''}">
+      <input type="checkbox" id="lg-pick-lookup"${lookup0 ? ' checked' : ''} onchange="lineGroupPickChange()">
+      <span><b>เปิดค้นหาทะเบียน/เบอร์โทร</b></span></label>
+    <div class="lg-pick-warn${lookup0 ? ' on' : ''}" role="note">${escapeHtml(warn)}</div>
+  </div>`;
+  uiModal({
+    message: `${title}\n${note ? note + '\n' : ''}กลุ่มนี้ของสาขาไหน\n${warn}`,
+    bodyHtml, danger: false,
+    okLabel: pre ? okReady : 'เลือกสาขาก่อน', okDisabled: !pre, cancelLabel: cancel,
+    isDirty: () => lineGroupPickDirty,
+    onOk: () => {
+      const p = view.lineGroupPick || {};
+      const branch = lineGroupBranchInfo(p.branch) ? p.branch : null;
+      if(!branch) return;                                   // ยังไม่เลือกสาขา = ไม่เขียนอะไร (A1)
+      const lookup = p.lookup === true;
+      view.lineGroupPick = null;
+      const where = lineGroupBranchToastName(branch);
+      if(mode === 'branch'){
+        // จำค่าเดิมก่อน update (updateLineGroup เขียนทับ g บนจอ) · เลิกทำ = เขียนค่าเดิมกลับ
+        const hadBranch = lineGroupHasBranch(g);
+        const prevBranch = hadBranch ? g.branch : null;
+        const prevValid = hadBranch && !!lineGroupBranchInfo(prevBranch);
+        const prevLookup = g.lookupEnabled === true && g.status === 'approved';
+        updateLineGroup(g.id, 'branch', { branch, lookupEnabled: lookup }, () => {
+          const msg = 'บันทึกแล้ว ' + where + ' · ค้นหา: ' + (lookup ? 'เปิด' : 'ปิด');
+          // ค่าเดิมไม่ถูกต้อง (แก้ใน Console) เขียนกลับไม่ได้ (rules ปฏิเสธ) -> ไม่มีเลิกทำ
+          if(hadBranch && !prevValid){ flashToast(msg); return; }
+          showUndoToast(msg, () => updateLineGroup(g.id, 'undo',
+            { branch: hadBranch ? prevBranch : fsDeleteField(), lookupEnabled: prevLookup }));
+        });
+        return;
+      }
+      updateLineGroup(g.id, act || 'approve', Object.assign(lineGroupApprovePatch(), { branch, lookupEnabled: lookup }), () => {
+        if(mode === 'reenable' || act === 'reenable'){ reenableUndoToast(g); return; }
+        flashToast(lookup ? 'อนุมัติแล้ว ' + where + ' · เปิดค้นทะเบียน/เบอร์แล้ว'
+          : (branch === 'all' ? 'อนุมัติแล้ว กลุ่มรวม ลองพิมพ์ !ด4 ในกลุ่มได้เลย' : 'อนุมัติแล้ว ' + where + ' ลองพิมพ์ !เลขคิว ในกลุ่มได้เลย'));
+      });
+    }
+  });
 }
 function lineGroupApprovePatch(){
   return { status: 'approved', approvedBy: currentUser.uid,
@@ -33930,15 +34398,12 @@ function lineGroupApprovePatch(){
 }
 // RE-5: เปิดใช้อีกครั้งสำเร็จ = undo กลับเป็น revoked ได้ 6 วินาที
 function reenableUndoToast(g){
-  showUndoToast('เปิดใช้กลุ่มนี้แล้ว', () => updateLineGroup(g.id, 'undo', { status: 'revoked' }));
+  // v6.4.0 S4: ออกจาก approved ต้องส่ง lookupEnabled:false ใน update เดียวกัน
+  showUndoToast('เปิดใช้กลุ่มนี้แล้ว', () => updateLineGroup(g.id, 'undo', { status: 'revoked', lookupEnabled: false }));
 }
+// v6.4.0 U-A2: กล่องยืนยันอนุมัติ = กล่องเลือกสาขา (ไม่มีค่าเลือกไว้ · ต้องเลือกก่อนถึงกดได้)
 function confirmApproveLineGroup(g, act){
-  uiModal({
-    message: `อนุมัติกลุ่ม "${lineGroupName(g)}" รหัส ${String(g.code || '')}?\n\nดูให้แน่ใจว่ารหัสตรงกับที่ Bot ส่งในกลุ่มไลน์\nหลังอนุมัติ ทุกคนในกลุ่มนี้พิมพ์ !เลขคิว แล้วเห็นชื่อ เบอร์ และราคาของลูกค้าได้`,
-    danger: false, okLabel: 'อนุมัติ', cancelLabel: 'ยังไม่อนุมัติ',
-    onOk: () => updateLineGroup(g.id, act || 'approve', lineGroupApprovePatch(),
-      () => act === 'reenable' ? reenableUndoToast(g) : flashToast('อนุมัติแล้ว ลองพิมพ์ !เลขคิว ในกลุ่มได้เลย'))
-  });
+  openLineGroupBranchModal(g, 'approve', act || 'approve');
 }
 // PM-1: พิมพ์รหัสที่เห็นในกลุ่มก่อน · มี g = ตรวจกับกลุ่มนั้น / ไม่มี = หากลุ่ม pending ที่รหัสตรง
 // opts.allowRevoked = เปิดใช้กลุ่มที่ "ไม่เคยอนุมัติ" (ไม่รับไปแล้ว) ต้องพิมพ์รหัสเหมือนอนุมัติครั้งแรก
@@ -33971,23 +34436,30 @@ function lineGroupAction(act, id){
   if(act === 'reject'){
     uiModal({ message: `ไม่รับกลุ่ม "${name}"?\n\nBot จะไม่ตอบข้อมูลใด ๆ ในกลุ่มนี้`,
       danger: true, okLabel: 'ไม่รับกลุ่มนี้', cancelLabel: 'ย้อนกลับ',
-      onOk: () => updateLineGroup(g.id, act, { status: 'revoked' },
+      onOk: () => updateLineGroup(g.id, act, { status: 'revoked', lookupEnabled: false },
         () => showUndoToast('ไม่รับกลุ่มนี้แล้ว', () => updateLineGroup(g.id, 'undo', { status: 'pending' }))) });
     return;
   }
   if(act === 'revoke'){
-    uiModal({ message: `ยกเลิกสิทธิ์กลุ่ม "${name}"?\n\nภายใน 1 นาที Bot จะหยุดส่งข้อมูลลูกค้าในกลุ่มนี้`,
+    // v6.4.0 A8/S4: update เดียว {status:'revoked', lookupEnabled:false} · เลิกทำ = อนุมัติกลับ การค้นยังปิด (S5)
+    const wasLookup = g.lookupEnabled === true;
+    uiModal({ message: `ยกเลิกสิทธิ์กลุ่ม "${name}"?\n\nภายใน 1 นาที Bot จะหยุดส่งข้อมูลลูกค้าในกลุ่มนี้` +
+        (wasLookup ? '\nการค้นทะเบียน/เบอร์จะถูกปิดด้วย' : ''),
       danger: true, okLabel: 'ยกเลิกสิทธิ์', cancelLabel: 'ย้อนกลับ',
-      onOk: () => updateLineGroup(g.id, act, { status: 'revoked' },
-        () => showUndoToast('ยกเลิกสิทธิ์แล้ว Bot จะหยุดตอบภายใน 1 นาที', () => updateLineGroup(g.id, 'undo', lineGroupApprovePatch()))) });
+      onOk: () => updateLineGroup(g.id, act, { status: 'revoked', lookupEnabled: false },
+        () => showUndoToast('ยกเลิกสิทธิ์แล้ว Bot จะหยุดตอบภายใน 1 นาที', () => updateLineGroup(g.id, 'undo', lineGroupApprovePatch(),
+          () => { if(wasLookup) flashToast('อนุมัติกลับแล้ว การค้นทะเบียน/เบอร์ยังปิดอยู่'); }))) });
     return;
   }
   if(act === 'reenable'){
     // ไม่เคยอนุมัติมาก่อน (ไม่รับตั้งแต่ pending) = เหมือนอนุมัติครั้งแรก ต้องพิมพ์รหัสก่อน
     if(!g.approvedBy){ promptLineGroupCode(g, { allowRevoked: true, act }); return; }
-    uiModal({ message: `อนุมัติกลุ่ม "${name}"?\n\nหลังอนุมัติ ทุกคนในกลุ่มนี้พิมพ์ !เลขคิว แล้วเห็นชื่อ เบอร์ และราคาของลูกค้าได้`,
-      danger: false, okLabel: 'เปิดใช้', cancelLabel: 'ย้อนกลับ',
-      onOk: () => updateLineGroup(g.id, act, lineGroupApprovePatch(), () => reenableUndoToast(g)) });
+    openLineGroupBranchModal(g, 'reenable', act);   // เลือกสาขาเดิมไว้ · ไม่ติ๊กค้น (S5)
+    return;
+  }
+  if(act === 'branch'){
+    if(g.status !== 'approved') return;
+    openLineGroupBranchModal(g, 'branch', act);
     return;
   }
   if(act === 'ack-members'){
@@ -38868,6 +39340,7 @@ function boot(){
   if(isFeedbackMode()){ renderFeedbackPage(); return; }
   // ?board = the waiting-room screen. No login, and it never touches `jobs`.
   if(isBoardMode()){ startBoard(); return; }
+  try{ ensureToTopButton(); }catch(e){}   // v6.5.0 — ปุ่มขึ้นบนสุดของแอปหลัก (render() เรียกซ้ำได้ ไม่สร้างซ้อน)
   initFirebase();
   // Keeps the countdown chips on the job cards ticking without a full re-render
   // (which would close open menus and lose the search caret).
