@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.5.2";
+  const APP_VERSION = "6.6.0";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3699,6 +3699,12 @@
               shareSignaturesOf(job, roles): สำเนาลายเซ็นเฉพาะค่าที่ผ่าน validSignatureDataUrl (PNG + เพดาน 200,000) ค่าไม่ผ่าน = ช่องว่าง
               jobShareReceiptFragment / schedulePrintCapture('quote') ไม่ส่ง signedWord แล้ว · src ยังผ่าน escapeAttr(safeImgSrc()) เดิม
               ใบพิมพ์กระดาษไม่เปลี่ยน · ไม่แตะ config/main / flushState / Firestore / functions/ · เทสต์: tests/share-image-signature.guard.js
+     v6.6.0 — แอดมินปิดใบงานเก่าที่ค้างในระบบได้ (2026-12-12) · spec docs/specs/close-old-jobs.md
+              หน้า รถค้างรายวัน → แถบ "ใบงานเก่าที่ไม่ขึ้นบนจอ" ปุ่ม ปิดใบงานเก่า (isAdmin เท่านั้น · เช็กซ้ำในฟังก์ชัน · ออฟไลน์ไม่ค้น)
+              ค้นครั้งเดียว jobs where status in 9 สถานะเปิด limit 300 (ไม่มี orderBy/index ใหม่) · กรองใบใน state.jobs/shadow.jobs/deletedAt ทิ้ง
+              ปิดเป็น carout ด้วย runTransaction ทีละใบ (tx.update 6 ฟิลด์ · ข้ามใบที่มีคนแก้) · statusHistory backfilled + from + by ลงวันที่ lastMoveAt
+              หลังใบผ่าน: ลบ board/boardPrivate · editLog สรุป 1 รายการต่อรอบ · ไม่ใช้ flushState · ไม่แตะ config/main / RECENT_JOBS_LIMIT / firestore.rules / functions/
+              uiModal รับ opts.onCancel เพิ่ม · เทสต์: tests/close-old-jobs.guard.js
               -->
 
 
@@ -5963,6 +5969,22 @@
   .trash-meta{font-size:11px; color:var(--text-2); margin-top:3px;}
   .trash-acts{display:flex; flex-direction:column; gap:6px; flex:0 0 auto;}
   .trash-acts .btn{white-space:nowrap;}
+  /* v6.6.0 close-old-jobs — แถบแอดมินหน้ารถค้างรายวัน + แถวในกล่องรายการ */
+  .old-jobs-bar{display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 14px; padding:12px 14px;}
+  .old-jobs-bar .ojb-text{flex:1 1 220px; min-width:0; line-height:1.5;}
+  .old-jobs-bar .ojb-title{font-weight:800; color:var(--text);}
+  .old-jobs-bar .ojb-sub{font-size:12.5px;}
+  .old-jobs-bar .ojb-btn{min-height:44px; white-space:nowrap;}
+  .ojb-quick{display:flex; gap:8px; flex-wrap:wrap; margin:10px 0;}
+  .ojb-quick .btn{min-height:44px;}
+  .ojb-row{min-height:56px; cursor:pointer; line-height:1.5;}
+  .ojb-row .ojb-check{width:24px; height:24px; flex:0 0 24px; accent-color:var(--red); margin:0;}
+  .ojb-row .trash-meta{font-size:12px;}
+  .ojb-late{color:var(--hazard); font-weight:700;}
+  .ojb-appt{border:1px solid var(--hazard); color:var(--hazard); background:transparent;}
+  .ojb-list + .rs-note{margin-top:10px;}
+  .ojb-result{line-height:1.6;} .ojb-result-head{font-weight:800; margin-bottom:6px;}
+  @media (max-width:560px){ .old-jobs-bar .ojb-btn{width:100%; justify-content:center;} }
   @media (max-width:560px){
     .trash-row{flex-wrap:wrap;}
     .trash-acts{flex-direction:row; width:100%; margin-top:2px;}
@@ -18328,7 +18350,8 @@ function uiModal(opts){
     closeUiModal();
     if(opts.onOk) opts.onOk(value);
   };
-  document.getElementById('ui-modal-cancel').onclick = closeUiModal;
+  /* v6.6.0 — opts.onCancel (ไม่บังคับ) เรียกหลังปิดกล่องด้วยปุ่มยกเลิก (เช่น "กลับไปเลือก" ของปิดใบงานเก่า) */
+  document.getElementById('ui-modal-cancel').onclick = function(){ closeUiModal(); if(typeof opts.onCancel === 'function') opts.onCancel(); };
   /* v4.6.1 — แตะพื้นที่ว่างนอกกล่อง "ขณะที่พิมพ์ค้างไว้" = ห้ามปิด
      บนไอแพด/มือถือ คนแตะนอกกล่องเพื่อซ่อนคีย์บอร์ดเป็นเรื่องปกติ ของเดิมตีความว่า
      "ยกเลิก" แล้วปิดทิ้งเงียบ ๆ ข้อความที่พิมพ์หายหมด = อาการ "เขียนแล้วมันหาย"
@@ -35653,6 +35676,277 @@ function deleteJobNote(jobId, idx, e){
   render();
 }
 
+/* v6.6.0 close-old-jobs — ปุ่มแอดมิน "ปิดใบงานเก่า" (spec docs/specs/close-old-jobs.md)
+   ใบเปิดที่อยู่นอกหน้าต่าง RECENT_JOBS_LIMIT มองไม่เห็นในแอป → ค้นครั้งเดียว (get ไม่ใช่ listener) แล้วปิดเป็น "เอารถลง"
+   - query: db.collection('jobs').where('status','in',OLD_JOBS_OPEN_STATUSES).limit(OLD_JOBS_QUERY_LIMIT).get()
+     ไม่มี orderBy/range = ไม่ต้องเพิ่ม index · db = scopedDb พาไป root / branches/{b} เอง
+   - ห้ามใช้ flushState: ผลค้นไม่ลง state.jobs / shadow.jobs · เขียนด้วย runTransaction ทีละใบ (tx.get → tx.update 6 ฟิลด์)
+     ข้ามใบที่ไม่มี / ลงถังขยะ / status ไม่ใช่ใบเปิด / status ไม่ตรงกับที่แสดง (B-3, AC-15)
+   - statusHistory + { carout, changedAt: lastMoveAt(doc), backfilled:true, from, by } (S-2) · ห้ามเติม approved (AC-16)
+   - หลัง tx ผ่านเท่านั้น: ลบ board/{id} (batch แยก ลองซ้ำ 1 ครั้ง นับที่ล้ม) + boardPrivate/{id} ผ่านคิวเดิม (B-4)
+   - editLog สรุป 1 รายการต่อรอบ (S-2) · ไม่แตะ config/main / state.settings (AC-18)
+   - ผลค้นเก็บในตัวแปรชั่วคราวเท่านั้น ใช้ซ้ำได้ 30 วิ (S-3 กันค้นถี่) แล้วทิ้ง · ทุกค่าบนจอผ่าน escapeHtml (S-1) */
+const OLD_JOBS_OPEN_STATUSES = ['received','inspecting','quoted','approved','scheduled','repairing','aligning','ready','held'];
+const OLD_JOBS_QUERY_LIMIT = 300;
+const OLD_JOBS_REUSE_MS = 30000;
+const OLD_JOBS_MON = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+let oldJobsCache = null;   // { branch, at, rows, full, sel:Set<index>, def:Set<index> } — หน่วยความจำเท่านั้น
+
+function oldJobsShortDate(iso){
+  const d = new Date(iso);
+  if(!iso || isNaN(d)) return 'ไม่ทราบ';
+  return d.getDate() + ' ' + OLD_JOBS_MON[d.getMonth()];
+}
+function oldJobsShortDayKey(key){
+  const p = String(key || '').slice(0, 10).split('-').map(Number);
+  if(p.length !== 3 || p.some(isNaN)) return '';
+  return p[2] + ' ' + OLD_JOBS_MON[p[1] - 1];
+}
+function oldJobsFutureAppt(d){
+  return d.status === 'scheduled' && !!d.appointmentDate && String(d.appointmentDate).slice(0, 10) >= todayKey();
+}
+function oldJobsDropCache(){ oldJobsCache = null; }
+
+function oldJobsBarHtml(){
+  if(!isAdmin()) return '';
+  const busy = view.oldJobsBusy;
+  const label = busy === 'search' ? 'กำลังค้นหา…'
+              : busy === 'write' ? `กำลังปิด ${view.oldJobsDone || 0}/${view.oldJobsTotal || 0}…`
+              : 'ปิดใบงานเก่า';
+  return `<div class="card old-jobs-bar no-print">
+    <div class="ojb-text">
+      <div class="ojb-title">ใบงานเก่าที่ไม่ขึ้นบนจอ</div>
+      <div class="muted ojb-sub">ใบเปิดที่เก่ากว่า ${RECENT_JOBS_LIMIT} ใบล่าสุด ค้นแล้วปิดเป็น "เอารถลง" ได้</div>
+    </div>
+    <button type="button" id="old-jobs-btn" class="btn secondary ojb-btn"${busy ? ' disabled' : ''} onclick="openOldJobsCloser()">${icon('history',15)} <span id="old-jobs-btn-label">${escapeHtml(label)}</span></button>
+  </div>`;
+}
+function oldJobsSetBtnLabel(){
+  const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('old-jobs-btn-label') : null;
+  if(el) el.textContent = view.oldJobsBusy === 'write' ? `กำลังปิด ${view.oldJobsDone || 0}/${view.oldJobsTotal || 0}…` : el.textContent;
+}
+
+function openOldJobsCloser(){
+  if(!isAdmin()){ flashToast('ต้องให้ผู้ดูแลระบบทำ'); return; }
+  if(view.oldJobsBusy) return;                               // AC-17
+  if(!db || !isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)){
+    flashToast('ต้องต่อเน็ตก่อน');
+    return;
+  }
+  // S-3 — กดซ้ำภายใน 30 วิ ใช้ผลค้นเดิม (สาขาเดียวกัน) ไม่ query ใหม่
+  if(oldJobsCache && oldJobsCache.branch === activeBranch && Date.now() - oldJobsCache.at < OLD_JOBS_REUSE_MS){
+    showOldJobsList();
+    return;
+  }
+  oldJobsDropCache();
+  const branch = activeBranch;
+  view.oldJobsBusy = 'search';
+  render();
+  let q;
+  try { q = db.collection('jobs').where('status', 'in', OLD_JOBS_OPEN_STATUSES).limit(OLD_JOBS_QUERY_LIMIT).get(); }
+  catch(e){ q = Promise.reject(e); }
+  q.then(snap => {
+      view.oldJobsBusy = false;
+      if(branch !== activeBranch){ render(); return; }        // B-2 สลับสาขาระหว่างค้น = ทิ้งผล
+      const inWin = Object.create(null);
+      (state.jobs || []).forEach(j => { if(j && j.id) inWin[j.id] = 1; });
+      const shadowJobs = shadow.jobs || {};
+      const rows = [];
+      let n = 0;
+      snap.forEach(doc => {
+        n++;
+        const id = doc.id;
+        if(inWin[id] || shadowJobs[id] !== undefined) return;
+        const d = doc.data() || {};
+        if(d.deletedAt || OLD_JOBS_OPEN_STATUSES.indexOf(d.status) === -1) return;
+        rows.push({ id, data: d, move: lastMoveAt(d) || '' });
+      });
+      if(!rows.length){ flashToast('ไม่มีใบงานเก่าที่ค้างอยู่'); render(); return; }
+      // เก่า→ใหม่ ตามวันรับรถ (ไม่มี createdAt ใช้ความเคลื่อนไหวล่าสุด) · ไม่มีเวลาใดเลย = ท้ายสุด
+      rows.sort((a, b) => { const ka = String(a.data.createdAt || a.move || ""), kb = String(b.data.createdAt || b.move || "");
+        if(!ka !== !kb) return ka ? -1 : 1; return ka.localeCompare(kb); });
+      const def = new Set();
+      rows.forEach((r, i) => { if(!oldJobsFutureAppt(r.data)) def.add(i); });
+      oldJobsCache = { branch, at: Date.now(), rows, full: n >= OLD_JOBS_QUERY_LIMIT, def, sel: new Set(def) };
+      setTimeout(() => { if(oldJobsCache && !view.oldJobsBusy && Date.now() - oldJobsCache.at >= OLD_JOBS_REUSE_MS) oldJobsDropCache(); }, OLD_JOBS_REUSE_MS + 50);
+      render();
+      showOldJobsList();
+    })
+    .catch(err => {
+      console.error('closeOldJobs search', err);
+      view.oldJobsBusy = false;
+      flashToast('ค้นหาใบงานเก่าไม่สำเร็จ — ลองใหม่อีกครั้ง');
+      render();
+    });
+}
+
+function oldJobsOkLabel(n){ return n ? `ปิด ${n} ใบ` : 'เลือกอย่างน้อย 1 ใบ'; }
+function oldJobsRefreshListUi(){
+  const c = oldJobsCache;
+  if(!c || typeof document === 'undefined' || !document.getElementById) return;
+  const n = c.sel.size;
+  const cnt = document.getElementById('old-jobs-selcount');
+  if(cnt) cnt.textContent = String(n);
+  const ok = document.getElementById('ui-modal-ok');
+  if(ok){ ok.textContent = oldJobsOkLabel(n); ok.disabled = !n; }
+  const boxes = document.querySelectorAll ? document.querySelectorAll('input[data-oj]') : [];
+  Array.prototype.forEach.call(boxes || [], b => { b.checked = c.sel.has(Number(b.getAttribute('data-oj'))); });
+}
+function oldJobsToggle(i, on){
+  const c = oldJobsCache;
+  if(!c || !(i >= 0 && i < c.rows.length)) return;
+  if(on) c.sel.add(i); else c.sel.delete(i);
+  oldJobsRefreshListUi();
+}
+function oldJobsSelectAll(on){
+  const c = oldJobsCache;
+  if(!c) return;
+  c.sel = new Set(on ? c.rows.map((r, i) => i) : []);
+  oldJobsRefreshListUi();
+}
+
+function showOldJobsList(){
+  const c = oldJobsCache;
+  if(!c) return;
+  const now = Date.now();
+  const rowsHtml = c.rows.map((r, i) => {
+    const d = r.data;
+    const v = getVehicle(d.vehicleId) || {};
+    const st = statusOf(d.status);
+    const car = [v.brand, v.model].filter(Boolean).join(' ') || 'ไม่ทราบรุ่น';
+    const total = Math.round(jobBestPrice(d) || 0).toLocaleString('th-TH');
+    const t = new Date(r.move || '').getTime();
+    const days = isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null;   // null = ไม่มีเวลาใดเลย
+    const appt = oldJobsFutureAppt(d) ? ` <span class="badge ojb-appt">ยังมีนัด ${escapeHtml(oldJobsShortDayKey(d.appointmentDate))}</span>` : '';
+    return `<label class="trash-row ojb-row">
+      <input type="checkbox" class="ojb-check" data-oj="${i}"${c.sel.has(i) ? ' checked' : ''} onchange="oldJobsToggle(${escapeAttr(JSON.stringify(i))}, this.checked)">
+      <div class="trash-info">
+        <div class="trash-top"><span class="trash-plate mono">${escapeHtml(v.plate || d.jobNumber || '-')}</span><span class="badge ${escapeAttr(st.cls)}">${escapeHtml(st.label)}</span></div>
+        <div class="trash-sub">${escapeHtml(car)} · ${escapeHtml(total)} บาท</div>
+        <div class="trash-meta">รับ ${escapeHtml(oldJobsShortDate(d.createdAt))} · ${days === null ? '<span>ไม่ทราบวันเข้า</span>' : `<span class="${days >= 30 ? 'ojb-late' : ''}">ค้าง ${days} วัน</span>`}${appt}</div>
+      </div>
+    </label>`;
+  }).join('');
+  const n = c.sel.size;
+  const bodyHtml = `<div class="ui-modal-title">ใบงานเก่าที่ยังเปิดอยู่ ${c.rows.length} ใบ</div>
+    <div class="muted">สาขา ${escapeHtml(branchName())} · เลือกแล้ว <b id="old-jobs-selcount">${n}</b> ใบ</div>
+    <div class="ojb-quick">
+      <button type="button" class="btn small secondary" onclick="oldJobsSelectAll(true)">เลือกทั้งหมด</button>
+      <button type="button" class="btn small secondary" onclick="oldJobsSelectAll(false)">ไม่เลือกเลย</button>
+    </div>
+    <div class="trash-list ojb-list">${rowsHtml}</div>
+    ${c.full ? `<div class="rs-note warn">อาจยังมีอีก ปิดชุดนี้แล้วค้นอีกครั้ง</div>` : ''}`;
+  const same = (a, b) => a.size === b.size && Array.from(a).every(x => b.has(x));
+  uiModal({
+    message: `ใบงานเก่าที่ยังเปิดอยู่ ${c.rows.length} ใบ`,
+    bodyHtml, wide: true,
+    okLabel: oldJobsOkLabel(n), okDisabled: !n, cancelLabel: 'ปิดหน้านี้',
+    isDirty: () => !!oldJobsCache && !same(oldJobsCache.sel, oldJobsCache.def),
+    onOk: () => confirmCloseOldJobs()
+  });
+}
+
+function confirmCloseOldJobs(){
+  const c = oldJobsCache;
+  if(!c || view.oldJobsBusy) return;
+  const picked = c.rows.filter((r, i) => c.sel.has(i));
+  if(!picked.length){ flashToast('เลือกอย่างน้อย 1 ใบ'); showOldJobsList(); return; }
+  const preview = picked.slice(0, 6).map(r => '• ' + ((getVehicle(r.data.vehicleId) || {}).plate || r.data.jobNumber || '-')).join('\n');
+  uiModal({
+    message: `ปิดใบงานเก่า ${picked.length} ใบเป็น "เอารถลง"?\n\n${preview}` +
+      (picked.length > 6 ? `\n…และอีก ${picked.length - 6} คัน` : '') +
+      `\n\nลงวันที่ตามความเคลื่อนไหวครั้งสุดท้าย ไม่ใช่วันนี้\nรถจะหายจากกระดานลูกค้า\nย้อนกลับในแอปไม่ได้`,
+    danger: true, okLabel: `ปิด ${picked.length} ใบ`, cancelLabel: 'กลับไปเลือก',
+    onCancel: () => { if(oldJobsCache === c && !view.oldJobsBusy) showOldJobsList(); },
+    onOk: () => runCloseOldJobs(c, picked)
+  });
+}
+
+function runCloseOldJobs(c, picked){
+  if(view.oldJobsBusy || oldJobsCache !== c) return;          // AC-17 ยืนยันซ้ำ
+  oldJobsDropCache();                                         // S-3 ใช้แล้วทิ้ง
+  const branch = c.branch;
+  const by = (currentUser && String(currentUser.name || '').trim()) || 'แอดมิน';   // ห้ามเขียนอีเมลลงใบงาน
+  const done = [], skipped = [], failed = [];
+  view.oldJobsBusy = 'write';
+  view.oldJobsDone = 0; view.oldJobsTotal = picked.length;
+  render();
+  const plateOf = r => (getVehicle(r.data.vehicleId) || {}).plate || r.data.jobNumber || '-';
+  const step = i => {
+    if(i >= picked.length) return Promise.resolve();
+    const r = picked[i];
+    if(branch !== activeBranch || !db){                       // B-2 สลับสาขา = หยุด ไม่เขียนต่อ
+      picked.slice(i).forEach(x => failed.push(x));
+      return Promise.resolve();
+    }
+    const ref = db.collection('jobs').doc(r.id);
+    return db.runTransaction(tx => tx.get(ref).then(snap => {
+        if(!snap || !snap.exists) return null;
+        const d = snap.data() || {};
+        if(d.deletedAt || OLD_JOBS_OPEN_STATUSES.indexOf(d.status) === -1 || d.status !== r.data.status) return null;
+        const when = lastMoveAt(d) || nowIso();
+        const hist = Array.isArray(d.statusHistory) ? d.statusHistory.slice() : [];
+        hist.push({ status: 'carout', changedAt: when, backfilled: true, from: d.status, by });
+        tx.update(ref, { status: 'carout', statusHistory: hist, bay: '', bayAt: '', heldFrom: '', heldAt: '' });
+        return { from: d.status, when };
+      }))
+      .then(res => { if(res) done.push(Object.assign({ row: r }, res)); else skipped.push(r); },
+            err => { console.warn('[closeOldJobs] ปิดไม่สำเร็จ', r.id, (err && (err.code || err.message)) || err); failed.push(r); })
+      .then(() => { view.oldJobsDone = i + 1; oldJobsSetBtnLabel(); return step(i + 1); });
+  };
+  // B-4 — ลบ board หลัง tx ผ่านเท่านั้น · batch แยก · ล้มลองซ้ำ 1 ครั้ง แล้วนับ
+  const delBoard = ids => {
+    if(!ids.length || branch !== activeBranch || !db) return Promise.resolve(ids.length && branch !== activeBranch ? ids.length : 0);
+    const chunks = [];
+    for(let i = 0; i < ids.length; i += 400) chunks.push(ids.slice(i, i + 400));
+    let bad = 0;
+    const one = ch => { const b = db.batch(); ch.forEach(id => b.delete(db.collection('board').doc(id))); return b.commit(); };
+    return chunks.reduce((p, ch) => p.then(() => one(ch).catch(() => one(ch)).catch(err => {
+      console.warn('[closeOldJobs] ลบกระดานไม่สำเร็จ', (err && (err.code || err.message)) || err);
+      bad += ch.length;
+    })), Promise.resolve()).then(() => bad);
+  };
+  step(0)
+    .then(() => {
+      const ids = done.map(x => x.row.id);
+      if(ids.length && branch === activeBranch){
+        queueBoardPrivate(ids.map(id => [id, null]));
+        try { Promise.resolve(flushBoardPrivate()).catch(() => {}); } catch(e){}
+      }
+      return delBoard(ids);
+    })
+    .catch(() => 0)
+    .then(boardBad => {
+      view.oldJobsBusy = false;
+      view.oldJobsDone = 0; view.oldJobsTotal = 0;
+      if(done.length && branch === activeBranch){
+        const list = done.slice(0, 30).map(x => `${x.row.data.jobNumber || '-'}(${x.from} ${String(x.when).slice(0, 10)})`).join(', ');
+        pushEditLog('ปิดใบงานเก่า', '-', '-',
+          `เอารถลงย้อนหลัง ${done.length} ใบ (ลงวันที่ตามความเคลื่อนไหวครั้งสุดท้าย): ${list}` +
+          (done.length > 30 ? ` …และอีก ${done.length - 30} ใบ` : ''));
+        saveState(false);
+      }
+      const total = picked.length;
+      const head = `ปิดแล้ว ${done.length} จาก ${total} ใบ`;
+      const boardLine = boardBad ? `ลบออกจากกระดานไม่สำเร็จ ${boardBad} ใบ` : '';
+      if(!skipped.length && !failed.length && !boardBad){
+        flashToast(`ปิดใบงานเก่าแล้ว ${done.length} ใบ — รถหายจากกระดานแล้ว`);
+      } else if(!failed.length){
+        const msg = head + (skipped.length ? ` · ข้าม ${skipped.length} ใบที่มีคนแก้ไปก่อน` : '') + (boardLine ? `\n${boardLine}` : '');
+        uiModal({ message: msg, okLabel: 'รับทราบ', cancelLabel: 'ปิด', onOk: () => {} });
+      } else {
+        const lines = [head + (skipped.length ? ` · ข้าม ${skipped.length} ใบที่มีคนแก้ไปก่อน` : ''), 'ไม่สำเร็จ (เน็ตหลุดหรือระบบปฏิเสธ):']
+          .concat(failed.map(plateOf)).concat(boardLine ? [boardLine] : []).concat(['กด "ปิดใบงานเก่า" อีกครั้งเพื่อลองใบที่เหลือ']);
+        uiModal({
+          message: lines.join('\n'), wide: true,
+          bodyHtml: `<div class="ojb-result">${lines.map((l, k) => `<div${k === 0 ? ' class="ojb-result-head"' : ''}>${escapeHtml(l)}</div>`).join('')}</div>`,
+          okLabel: 'รับทราบ', cancelLabel: 'ปิด', onOk: () => {}
+        });
+      }
+      render();
+    });
+}
+
 function renderStuckTab(){
   const all = stuckJobs();
   const warnCount = all.filter(j => daysInShop(j) >= STUCK_WARN_DAYS).length;
@@ -35677,6 +35971,8 @@ function renderStuckTab(){
       <div class="dv-stat"><span class="n">${dangerCount}</span><span class="l">ค้าง ≥${STUCK_DANGER_DAYS} วัน</span></div>
     </div>
   </div>`;
+
+  html += oldJobsBarHtml();   // v6.6.0 close-old-jobs — แอดมินเท่านั้น · แสดงแม้หน้าว่าง
 
   if(all.length === 0){
     html += `<div class="empty-state">ไม่มีรถในอู่ตอนนี้</div>`;
