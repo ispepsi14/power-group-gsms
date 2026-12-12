@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.5.1";
+  const APP_VERSION = "6.5.2";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3695,6 +3695,10 @@
               receiptRasterize: canvas สูงตาม height ของ <svg> · ใบเสนอราคาหลายหน้า = ตัดทีละหน้า · ใบพิมพ์กระดาษไม่เปลี่ยน
               ไม่แตะ config/main / flushState / Firestore / functions/ · เทสต์: tests/share-image-crop.guard.js
                 (share-image-fill R1 ที่ล็อก 1754 จะตก — ตั้งใจ)
+     v6.5.2 — ภาพใบรับรถ/ใบเสนอราคาที่ส่งเข้า LINE แสดงลายเซ็นจริง (2026-12-12) · เจ้าของสั่ง (spec intake-signature "เพิ่มเติม 12 ธ.ค.")
+              shareSignaturesOf(job, roles): สำเนาลายเซ็นเฉพาะค่าที่ผ่าน validSignatureDataUrl (PNG + เพดาน 200,000) ค่าไม่ผ่าน = ช่องว่าง
+              jobShareReceiptFragment / schedulePrintCapture('quote') ไม่ส่ง signedWord แล้ว · src ยังผ่าน escapeAttr(safeImgSrc()) เดิม
+              ใบพิมพ์กระดาษไม่เปลี่ยน · ไม่แตะ config/main / flushState / Firestore / functions/ · เทสต์: tests/share-image-signature.guard.js
               -->
 
 
@@ -27968,12 +27972,17 @@ const RECEIPT_FONT_MAX_BYTES = 1024 * 1024;
 // โทนใบรับรถ = ค่าที่เก็บไว้กับใบตอนรับรถ (docToneOf) เท่านั้น ห้ามคิดสด
 function jobShareReceiptTone(job){ return docToneOf(job); }
 
-// ใบรับรถที่ใช้วาดภาพ — วาดจากสำเนาที่ไม่มีลายเซ็นจริง (data review D-1) ช่องที่เซ็นแล้วขึ้นคำว่า "เซ็นแล้ว"
-// (ข้อตัดสินเจ้าของ ทางเลือก ค) · ห้ามแตะ job.signatures ตัวจริง · ใช้เป็นตัวเทียบ "ใบรับรถเปลี่ยน" ด้วย
+/* v6.5.2 — ภาพที่ส่งเข้าไลน์ใส่ลายเซ็นจริง (เจ้าของสั่ง 12 ธ.ค. 2569 รับทราบความเสี่ยงแล้ว)
+   สำเนาลายเซ็นเฉพาะค่าที่ผ่าน validSignatureDataUrl (PNG data URL + เพดาน SIGNATURE_MAX_CHARS)
+   ค่าไม่ผ่าน = ไม่มีคีย์ = ช่องว่าง · ห้ามแตะ job.signatures ตัวจริง · ใบพิมพ์กระดาษไม่ผ่านตรงนี้ */
+function shareSignaturesOf(job, roles){
+  const out = {}, src = (job && job.signatures) || {};
+  roles.forEach(r => { const v = validSignatureDataUrl(src[r]); if(v) out[r] = v; });
+  return out;
+}
+// ใบรับรถที่ใช้วาดภาพ — ลายเซ็นจริงเฉพาะค่าที่ผ่านตัวตรวจ (6.5.2) · ใช้เป็นตัวเทียบ "ใบรับรถเปลี่ยน" ด้วย
 function jobShareReceiptFragment(job){
-  const signed = {};
-  ['staffReceive', 'customerAck'].forEach(role => { if(signatureSrc(job, role)) signed[role] = true; });
-  return renderJobPrintPage(Object.assign({}, job, { signatures: {} }), { signedWord: true, signed });
+  return renderJobPrintPage(Object.assign({}, job, { signatures: shareSignaturesOf(job, ['staffReceive', 'customerAck']) }));
 }
 // เอกสารเต็มที่ใช้สร้างภาพ — ประกอบด้วย buildPrintDoc ตัวเดียวกับ printJobCheckin (ไม่มี <link> ฟอนต์ข้ามโดเมน)
 function jobShareReceiptHtml(job){
@@ -29536,17 +29545,16 @@ function schedulePrintCapture(job, kind, printedAt){
     let render;
     if(kind === 'quote'){
       /* fragment ของทุกหน้าสร้างตอนกด (ข้อมูลและวันที่ชุดเดียวกับพรีวิว) จากสำเนาที่ไม่มีลายเซ็นจริง */
-      const signed = {};
-      ['inspector', 'quoter', 'customerApprove'].forEach(r => { if(signatureSrc(job, r)) signed[r] = true; });
-      const snap = Object.assign({}, job, { signatures: {} });
-      const pages = renderJobQuotePage(snap, { printedAt: at, signedWord: true, signed, asPages: true });
+      /* v6.5.2 — ลายเซ็นจริงเฉพาะค่าที่ผ่าน validSignatureDataUrl (shareSignaturesOf) */
+      const snap = Object.assign({}, job, { signatures: shareSignaturesOf(job, ['inspector', 'quoter', 'customerApprove']) });
+      const pages = renderJobQuotePage(snap, { printedAt: at, asPages: true });
       meta.pages = String(pages.length);
       render = () => pages.reduce((p, frag) => p.then(out => {
         if(!live()) throw { stale: true };
         return renderQuotePageImage(frag, snap).then(b => out.concat([b]));
       }), Promise.resolve([]));
     } else {
-      const snap = JSON.parse(JSON.stringify(job));   // ใบรับรถ ณ ตอนกด · renderReceiptImage ตัดลายเซ็นเอง
+      const snap = JSON.parse(JSON.stringify(job));   // ใบรับรถ ณ ตอนกด · ลายเซ็นผ่าน shareSignaturesOf ใน jobShareReceiptFragment
       render = () => renderReceiptImage(snap).then(b => [b]);
     }
     setTimeout(() => {
