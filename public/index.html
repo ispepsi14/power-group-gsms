@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.3.0";
+  const APP_VERSION = "6.3.1";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3665,6 +3665,10 @@
               5. uiChoice: tone 'primary' (ขอบ --hazard) + โฟกัสปุ่มนั้น · Esc = ยกเลิก (ถอดตัวฟังทุกทางที่ปิด) · :focus-visible
                  .ui-choice.danger ขอบ var(--red-ink) แทน #f3c9c9 (โหมดมืด) · .ui-cancel min-height 44px บนจอสัมผัส
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / buildConfigPayload / firestore.rules / functions/ · เทสต์: tests/approval-skip-warning.guard.js
+     v6.3.1 — ภาพใบรับรถ/ใบเสนอราคาที่บอทส่ง (jobPrints/receipt.jpg, quote-N.jpg) เต็มหน้าบน iPhone/iPad (2026-12-12) · งาน share-image-fill
+              receiptSvgMarkup: WebKit ไม่ย่อ/ขยาย HTML ใน foreignObject ตาม viewBox → เดิมได้เอกสาร 794x1123 แบบ 1:1 ในภาพ 1240x1754 (เล็กมุมซ้ายบน ~62%)
+              แก้: viewBox + foreignObject = RECEIPT_IMG_W x RECEIPT_IMG_H แล้ว scale <html> ด้วย CSS transform (origin 0 0, width RECEIPT_DOC_W)
+              ไม่แตะ config/main / flushState / Firestore · เทสต์: tests/share-image-fill.guard.js
               -->
 
 
@@ -27716,11 +27720,15 @@ function receiptSvgMarkup(doc){
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', String(RECEIPT_IMG_W));
   svg.setAttribute('height', String(RECEIPT_IMG_H));
-  svg.setAttribute('viewBox', '0 0 ' + RECEIPT_DOC_W + ' ' + RECEIPT_DOC_H);
+  svg.setAttribute('viewBox', '0 0 ' + RECEIPT_IMG_W + ' ' + RECEIPT_IMG_H);
   const fo = document.createElementNS(NS, 'foreignObject');
   fo.setAttribute('x', '0'); fo.setAttribute('y', '0');
-  fo.setAttribute('width', String(RECEIPT_DOC_W)); fo.setAttribute('height', String(RECEIPT_DOC_H));
-  fo.appendChild(document.importNode(doc.documentElement, true));
+  fo.setAttribute('width', String(RECEIPT_IMG_W)); fo.setAttribute('height', String(RECEIPT_IMG_H));
+  // v6.3.1 share-image-fill — WebKit ไม่ scale HTML ใน foreignObject ตาม viewBox → ขยายเองด้วย CSS transform
+  const root = document.importNode(doc.documentElement, true);
+  root.style.transformOrigin = '0 0'; root.style.transform = 'scale(' + (RECEIPT_IMG_W / RECEIPT_DOC_W) + ')';
+  root.style.width = RECEIPT_DOC_W + 'px';
+  fo.appendChild(root);
   svg.appendChild(fo);
   return new XMLSerializer().serializeToString(svg);
 }
