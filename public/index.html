@@ -65,7 +65,7 @@
 
   // Shown in the app bar + Settings. Bump this on every change so it is obvious at a
   // glance whether a device is actually running the newest deploy or a cached copy.
-  const APP_VERSION = "6.5.0";
+  const APP_VERSION = "6.5.1";
 </script>
 
 <!-- POWER GROUP GSMS — internal version log (edited in place, filename stays fixed)
@@ -3688,6 +3688,13 @@
                 โผล่เมื่อ scrollY > innerHeight · ซ่อนเมื่อมี modal / แชทเปิด / พิมพ์บนจอสัมผัส · ไม่มีในบอร์ด/หน้าลูกค้า · ไม่เก็บสถานะ
               กลุ่ม LINE: ป้าย "สมาชิกเปลี่ยนหลังอนุมัติ" ไม่ตัดกลางคำ (nowrap)
               ไม่แตะ config/main / flushState / SYNC_COLLECTIONS / firestore.rules · เทสต์: tests/intake-signature.guard.js, tests/shot82cdp.js
+     v6.5.1 — ภาพใบรับรถ/ใบเสนอราคาที่บอทส่ง ตัดที่ขาวด้านล่างออก (2026-12-12) · งาน share-image-crop
+              receiptLayoutSvg: หลัง autoFitPrintPages วัดขอบล่างเนื้อหาจริง (receiptContentBottom: ตัวหนังสือ/รูป/เส้นขอบ/พื้นสี)
+                + RECEIPT_CROP_MARGIN 24px → receiptImageHeight() สูงสุด RECEIPT_IMG_H (A4 เต็มยังเป็น 1240x1754)
+              receiptSvgMarkup(doc, imgH): svg/viewBox/foreignObject สูง imgH · transform บน <html> แบบ 6.3.1 คงเดิม (WebKit)
+              receiptRasterize: canvas สูงตาม height ของ <svg> · ใบเสนอราคาหลายหน้า = ตัดทีละหน้า · ใบพิมพ์กระดาษไม่เปลี่ยน
+              ไม่แตะ config/main / flushState / Firestore / functions/ · เทสต์: tests/share-image-crop.guard.js
+                (share-image-fill R1 ที่ล็อก 1754 จะตก — ตั้งใจ)
               -->
 
 
@@ -28052,7 +28059,8 @@ function loadReceiptFontCss(){
 }
 
 // คัด DOM ของเอกสารที่จัดหน้าแล้ว แล้วห่อเป็น SVG ด้วย DOM (ไม่ต่อสตริงค่าใบงาน — security MUST 3)
-function receiptSvgMarkup(doc){
+function receiptSvgMarkup(doc, imgH){
+  const H = Math.max(1, Math.min(RECEIPT_IMG_H, Math.round(imgH) || RECEIPT_IMG_H));   // v6.5.1 share-image-crop
   doc.querySelectorAll('script,link,iframe,object,embed,base,meta').forEach(n => n.remove());
   doc.querySelectorAll('*').forEach(el => {
     Array.from(el.attributes).forEach(a => {
@@ -28065,11 +28073,11 @@ function receiptSvgMarkup(doc){
   const NS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', String(RECEIPT_IMG_W));
-  svg.setAttribute('height', String(RECEIPT_IMG_H));
-  svg.setAttribute('viewBox', '0 0 ' + RECEIPT_IMG_W + ' ' + RECEIPT_IMG_H);
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('viewBox', '0 0 ' + RECEIPT_IMG_W + ' ' + H);
   const fo = document.createElementNS(NS, 'foreignObject');
   fo.setAttribute('x', '0'); fo.setAttribute('y', '0');
-  fo.setAttribute('width', String(RECEIPT_IMG_W)); fo.setAttribute('height', String(RECEIPT_IMG_H));
+  fo.setAttribute('width', String(RECEIPT_IMG_W)); fo.setAttribute('height', String(H));
   // v6.3.1 share-image-fill — WebKit ไม่ scale HTML ใน foreignObject ตาม viewBox → ขยายเองด้วย CSS transform
   const root = document.importNode(doc.documentElement, true);
   root.style.transformOrigin = '0 0'; root.style.transform = 'scale(' + (RECEIPT_IMG_W / RECEIPT_DOC_W) + ')';
@@ -28077,6 +28085,47 @@ function receiptSvgMarkup(doc){
   fo.appendChild(root);
   svg.appendChild(fo);
   return new XMLSerializer().serializeToString(svg);
+}
+
+// v6.5.1 share-image-crop — ขอบล่างของเนื้อหาจริง (px ของเอกสาร 794 กว้าง) หลัง autoFitPrintPages
+// นับเฉพาะของที่ "มีหมึก": ตัวหนังสือ, รูป/svg/canvas/hr, กล่องที่มีเส้นขอบหรือพื้นสี (ไม่นับกรอบสูงเกิน 500px = กรอบทั้งหน้า)
+// วัดไม่ได้ = คืน RECEIPT_DOC_H (ภาพเต็ม A4 แบบเดิม)
+function receiptContentBottom(doc){
+  try {
+    const win = doc.defaultView;
+    if(!win || !doc.body) return RECEIPT_DOC_H;
+    const painted = (cs, side) => parseFloat(cs['border' + side + 'Width']) > 0 && cs['border' + side + 'Style'] !== 'none' &&
+      !/rgba\([^)]*,\s*0\)|transparent/.test(cs['border' + side + 'Color']);
+    let max = 0;
+    const all = doc.body.querySelectorAll('*');
+    for(let i = 0; i < all.length; i++){
+      const el = all[i];
+      const r = el.getBoundingClientRect();
+      if(!(r.width > 0 && r.height > 0) || r.bottom <= max) continue;
+      const cs = win.getComputedStyle(el);
+      if(cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0') continue;
+      let ink = /^(img|svg|canvas|hr|video|input|textarea)$/i.test(el.tagName);
+      if(!ink){
+        for(let n = el.firstChild; n; n = n.nextSibling){
+          if(n.nodeType === 3 && /\S/.test(n.nodeValue)){ ink = true; break; }
+        }
+      }
+      if(!ink && r.height < 500){
+        const bg = cs.backgroundColor;
+        ink = painted(cs, 'Top') || painted(cs, 'Bottom') || painted(cs, 'Left') || painted(cs, 'Right') ||
+          (bg && !/rgba\([^)]*,\s*0\)|transparent/.test(bg) && !/^rgba?\(255,\s*255,\s*255/.test(bg)) ||
+          (cs.backgroundImage && cs.backgroundImage !== 'none');
+      }
+      if(ink) max = r.bottom;
+    }
+    return max > 0 ? Math.min(RECEIPT_DOC_H, max) : RECEIPT_DOC_H;
+  } catch(e){ return RECEIPT_DOC_H; }
+}
+const RECEIPT_CROP_MARGIN = 24;   // px ของเอกสาร เว้นขาวใต้เนื้อหา (~37px ในภาพ)
+// ความสูงภาพ (px ภาพ กว้าง RECEIPT_IMG_W) = เนื้อหา + ขอบล่าง · ไม่เกิน A4 (RECEIPT_IMG_H)
+function receiptImageHeight(doc){
+  const k = RECEIPT_IMG_W / RECEIPT_DOC_W;
+  return Math.min(RECEIPT_IMG_H, Math.ceil((receiptContentBottom(doc) + RECEIPT_CROP_MARGIN) * k));
 }
 
 // จัดหน้าเอกสารใน iframe กว้างเท่ากระดาษ (ให้ autoFitPrintPages วัดได้จริง) → SVG markup
@@ -28105,7 +28154,7 @@ function receiptLayoutSvg(html, fontCss){
           .then(() => new Promise(r => setTimeout(r, 30)))
           .then(() => {
             autoFitPrintPages(d);
-            const svg = receiptSvgMarkup(d);
+            const svg = receiptSvgMarkup(d, receiptImageHeight(d));   // v6.5.1 ตัดขาวด้านล่าง
             cleanup();
             resolve(svg);
           })
@@ -28119,16 +28168,19 @@ function receiptLayoutSvg(html, fontCss){
 
 // SVG → canvas พื้นขาว (canvas ใสแปลงเป็น JPEG = พื้นดำ) → JPEG 0.85 · เกิน 700 KB ลดเป็น 0.75 ครั้งเดียว
 function receiptRasterize(svg){
+  // v6.5.1 share-image-crop — สูงตาม height ของ <svg> ที่ receiptSvgMarkup ตั้ง (ไม่มี/ผิด = A4 เต็ม)
+  const hm = /^<svg[^>]*?\sheight="(\d+)"/.exec(String(svg));
+  const IH = hm ? Math.max(1, Math.min(RECEIPT_IMG_H, parseInt(hm[1], 10))) : RECEIPT_IMG_H;
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       try {
         const c = document.createElement('canvas');
-        c.width = RECEIPT_IMG_W; c.height = RECEIPT_IMG_H;
+        c.width = RECEIPT_IMG_W; c.height = IH;
         const g = c.getContext('2d');
         g.fillStyle = '#fff';
-        g.fillRect(0, 0, RECEIPT_IMG_W, RECEIPT_IMG_H);
-        g.drawImage(img, 0, 0, RECEIPT_IMG_W, RECEIPT_IMG_H);
+        g.fillRect(0, 0, RECEIPT_IMG_W, IH);
+        g.drawImage(img, 0, 0, RECEIPT_IMG_W, IH);
         const done = b => { c.width = c.height = 0; b ? resolve(b) : reject(new Error('receipt toBlob')); };
         c.toBlob(b => {
           if(b && b.size > RECEIPT_MAX_BYTES){
@@ -28142,7 +28194,7 @@ function receiptRasterize(svg){
   });
 }
 
-// ภาพใบรับรถ 1240x1754 JPEG → Promise<Blob> · ประกาศเป็น function ให้ prepareJobShare เรียกผ่านชื่อ global
+// ภาพใบรับรถ กว้าง 1240 สูงตามเนื้อหา (ไม่เกิน 1754) JPEG → Promise<Blob> · ประกาศเป็น function ให้ prepareJobShare เรียกผ่านชื่อ global
 function renderReceiptImage(job){
   return new Promise((resolve, reject) => {
     const html = jobShareReceiptHtml(job);   // ข้อมูล ณ ตอนแตะ ก่อนรอฟอนต์

@@ -49,10 +49,13 @@ function parseCommand(text, now){
 }
 
 // ---------------------------------------------------------------- คำสั่งค้น (line-bot-branch-lookup ข้อ 5.1–5.3)
-// "!ทะเบียน <คำค้น>" / "!ทบ <คำค้น>" / "!โทร <คำค้น>" (รับ ！ และเลขไทย) · ต้องเว้นวรรคหลังคำนำหน้า
+// "!ทะเบียน <คำค้น>" / "!ทบ <คำค้น>" / "!โทร <คำค้น>" (รับ ！ และเลขไทย) · เว้นวรรคหลังคำนำหน้า หรือไม่เว้นก็ได้ (ดู NOSPACE_*)
 // คืน null = ไม่ใช่คำสั่งค้น · { kind:'lookup', type, mode, key } · { kind:'lookup-help', type } (คำค้นไม่ผ่านกติกา)
 // ผลนี้มีทะเบียน/เบอร์ ห้ามส่งลง log (ใช้แค่ type / mode)
-const LOOKUP_RE = /^!(ทะเบียน|ทบ|โทร)(?:[ \t 　]+([\s\S]*))?$/;
+const LOOKUP_RE = /^!(ทะเบียน|ทบ|โทร)([ \t\u00A0\u3000]+)?([\s\S]*)$/;
+// ไม่เว้นวรรค (เพิ่มเติม 12 ธ.ค. 2569 บ่าย): ทบ/ทะเบียน ต้องตามด้วยเลข (หรืออักษรทะเบียน 1–3 ตัวแล้วเลข เช่น !ทะเบียนกข1234) · โทร ต้องตามด้วยเลขหรือ + · !ทบทวน / !โทรหา = ไม่ใช่คำสั่ง
+const NOSPACE_PLATE_RE = /^(?:[0-9๐-๙]|[ก-ฮ]{1,3}[0-9๐-๙])/;
+const NOSPACE_PHONE_RE = /^[0-9๐-๙+]/;
 const PLATE_RE = /^(\d{0,2})([ก-ฮ]{1,3})(\d{1,4})/;
 const MAX_QUERY_LEN = 30;
 
@@ -76,7 +79,8 @@ function parseLookup(text){
   const m = LOOKUP_RE.exec(typed);
   if(!m) return null;
   const type = m[1] === 'โทร' ? 'phone' : 'plate';
-  const q = (m[2] || '').trim();
+  if(!m[2] && m[3] && !(type === 'phone' ? NOSPACE_PHONE_RE : NOSPACE_PLATE_RE).test(m[3])) return null;
+  const q = (m[3] || '').trim();
   const help = { kind: 'lookup-help', type };
   if(!q || q.length > MAX_QUERY_LEN) return help;
   if(type === 'phone'){
